@@ -26,6 +26,7 @@ from app.routers.nginx_manager import (
     _get_install_path,
     _get_nginx_executable,
     _get_default_nginx_tar_path,
+    _get_default_tengine_tar_path,
     _compile_nginx_from_source,
 )
 from app.routers import (
@@ -93,6 +94,31 @@ app.include_router(statistics.router)
 app.include_router(system.router)
 
 
+def _register_builtin_source(default_tar: Path, version: str):
+    """Register a bundled archive without exposing a partially copied file."""
+    import tempfile
+    from app.routers.nginx_manager import _get_source_tar_path, _ensure_nginx_dirs
+
+    _ensure_nginx_dirs()
+    build_tar = _get_source_tar_path(version)
+    if build_tar.exists():
+        return build_tar
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=build_tar.parent, prefix=".builtin-", delete=False) as stream:
+            pending = Path(stream.name)
+        shutil.copy2(default_tar, pending)
+        pending.replace(build_tar)
+        logging.info("[startup] 已准备内置引擎源码包: %s", default_tar.name)
+        return build_tar
+    except OSError as error:
+        logging.error("[startup] 准备内置源码包失败 %s: %s", default_tar.name, error)
+        return None
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
+
+
 def _ensure_last_nginx_from_default_tar() -> None:
     """
     将镜像内置源码包登记到构建目录，确保它能出现在版本列表中。
@@ -102,9 +128,7 @@ def _ensure_last_nginx_from_default_tar() -> None:
     """
     from app.routers.nginx_manager import (
         _infer_version_from_filename,
-        _get_source_tar_path,
         _upgrade_to_production_version,
-        _ensure_nginx_dirs,
     )
     from app.utils.nginx_status_cache import clear_nginx_status_cache
 
@@ -119,20 +143,9 @@ def _ensure_last_nginx_from_default_tar() -> None:
         )
         return
 
-    _ensure_nginx_dirs()
-    build_tar = _get_source_tar_path(version)
-    build_tar.parent.mkdir(parents=True, exist_ok=True)
-    if not build_tar.exists():
-        try:
-            shutil.copy2(default_tar, build_tar)
-            logging.info(
-                "[startup] 已准备镜像内置 Nginx %s 源码包: %s",
-                version,
-                build_tar,
-            )
-        except Exception as e:
-            logging.error("[startup] 复制默认源码包到构建目录失败: %s", e)
-            return
+    build_tar = _register_builtin_source(default_tar, version)
+    if build_tar is None:
+        return
 
     # 已有可用发布版时只登记内置源码包，不自动编译或替换当前运行版。
     # 这样升级镜像后，新内置版本会出现在管理列表中，由用户决定何时编译、发布。
@@ -167,6 +180,26 @@ def _ensure_last_nginx_from_default_tar() -> None:
 
     clear_nginx_status_cache()
     print(f"✓ {up.get('message', '运行版 Nginx (last) 已就绪')}")
+
+
+def _ensure_tengine_from_default_tar() -> None:
+    """Make the bundled Tengine available for switching after first startup."""
+    from app.routers.nginx_manager import _infer_version_from_filename
+
+    source = _get_default_tengine_tar_path()
+    if source is None:
+        return
+    version = _infer_version_from_filename(source.name)
+    if not version:
+        return
+    build_tar = _register_builtin_source(source, version)
+    if build_tar is None or _get_nginx_executable(_get_install_path(version)).exists():
+        return
+    result = _compile_nginx_from_source(build_tar, version, None, None)
+    if not result.success:
+        logging.error("[startup] 内置 Tengine 编译失败，可在引擎管理中重试: %s", result.message)
+    else:
+        logging.info("[startup] 内置 Tengine 已就绪: %s", version)
 
 
 @app.on_event("startup")
@@ -235,6 +268,7 @@ async def startup_event():
     try:
         # 先登记镜像内置源码包；无 last 时再自动编译并同步到 last
         _ensure_last_nginx_from_default_tar()
+        _ensure_tengine_from_default_tar()
 
         # 检查是否有运行中的nginx
         active = get_active_version()
@@ -263,7 +297,7 @@ async def startup_event():
             # 3. 如果都没有，则启动最新版本（保持原有逻辑）
             if version_to_start is None:
                 all_versions = _list_all_versions()
-                compiled_versions = [v for v in all_versions if v.compiled]
+                compiled_versions = [v for v in all_versions if v.compiled and not v.prerelease]
 
                 if compiled_versions:
                     # 按版本号排序，优先启动最新版本

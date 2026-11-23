@@ -14,6 +14,8 @@
                 <span class="running-flag">{{ pinnedVersion.running ? '（当前引擎）' : '（发布版）' }}</span>
               </div>
               <div class="version-tags">
+                <ui-tag v-if="pinnedVersion.builtin" size="small" type="info">内置</ui-tag>
+                <ui-tag v-if="pinnedVersion.prerelease" size="small" type="warning">预发布</ui-tag>
                 <ui-tag
                   v-if="buildingVersions.includes(pinnedVersion.directory)"
                   type="warning"
@@ -209,6 +211,8 @@
                     <span class="directory-text">目录：{{ row.directory }}</span>
                   </div>
                   <div class="version-tags">
+                    <ui-tag v-if="row.builtin" size="small" type="info">内置</ui-tag>
+                    <ui-tag v-if="row.prerelease" size="small" type="warning">预发布</ui-tag>
                     <ui-tag
                       v-if="buildingVersions.includes(row.directory)"
                       type="warning"
@@ -379,7 +383,7 @@
               v-model="downloadForm.version"
               list="web-engine-versions"
               aria-label="引擎版本号"
-              :placeholder="downloadForm.engine === 'tengine' ? '选择或输入版本，例如 3.1.0' : '选择或输入版本，例如 1.31.8'"
+              :placeholder="downloadForm.engine === 'tengine' ? '选择或输入版本，例如 3.1.0' : '选择或输入版本，例如 1.31.9'"
               class="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
               @input="handleVersionChange"
             />
@@ -518,7 +522,7 @@
             </ui-button>
             <template #tip>
               <div class="ui-upload__tip">
-                支持 .tar.gz / .tgz，例如 nginx-1.31.8.tar.gz、tengine-3.1.0.tar.gz
+                支持 .tar.gz / .tgz，例如 nginx-1.31.9.tar.gz、tengine-3.2.0-rc6.tar.gz
               </div>
             </template>
           </ui-upload>
@@ -691,7 +695,7 @@ const sortedVersions = computed(() => {
 })
 // 常用 Nginx 版本列表，用于下拉选择；也可以手动输入任意版本号
 const builtinVersions = ref([
-  '1.28.0', // mainline
+  '1.31.9', // mainline
   '1.26.2',
   '1.24.0',
   '1.22.1'
@@ -826,7 +830,7 @@ const handleEngineChange = () => {
   downloadForm.value.version = ''
   downloadForm.value.url = ''
   urlCheckResult.value = null
-  builtinVersions.value = downloadForm.value.engine === 'tengine' ? ['3.1.0'] : ['1.31.8', '1.28.0']
+  builtinVersions.value = downloadForm.value.engine === 'tengine' ? ['3.1.0'] : ['1.31.9', '1.28.0']
 }
 
 const getDefaultUrl = () => {

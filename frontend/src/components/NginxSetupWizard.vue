@@ -22,7 +22,7 @@
           <div class="step-description">
             <ui-icon class="step-icon"><Box /></ui-icon>
             <h3>准备 Nginx 源码包</h3>
-            <p>将内置的 Nginx 源码包复制到构建目录以准备编译。</p>
+            <p>准备内置 Nginx。内置 Tengine 可在设置完成后进入“引擎管理”查看和切换。</p>
           </div>
           <div class="step-actions">
             <ui-button

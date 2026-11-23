@@ -60,3 +60,55 @@ def test_builtin_source_is_registered_when_production_version_already_exists(
     assert last_executable.read_bytes() == b"existing production nginx"
     assert compile_calls == []
     assert upgrade_calls == []
+
+
+def test_builtin_tengine_is_prepared_once_without_switching_existing_engine(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    versions_root = tmp_path / 'versions'
+    build_root = tmp_path / 'build'
+    source = tmp_path / 'builtin' / 'tengine-3.2.0-rc6.tar.gz'
+    source.parent.mkdir()
+    source.write_bytes(b'builtin tengine source')
+    versions_root.mkdir()
+    build_root.mkdir()
+    marker = versions_root / '.last_started_version'
+    marker.write_text('last')
+    monkeypatch.setattr(main, '_get_default_tengine_tar_path', lambda: source)
+    monkeypatch.setattr(main, '_get_install_path', lambda version: versions_root / version)
+    monkeypatch.setattr(nginx_manager, '_ensure_nginx_dirs', lambda: None)
+    monkeypatch.setattr(nginx_manager, '_get_source_tar_path', lambda version: build_root / f'{version}.tar.gz')
+    calls = []
+
+    def compile_source(archive, version, *args):
+        calls.append((archive, version))
+        executable = versions_root / version / 'sbin' / 'nginx'
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b'compiled tengine with custom modules')
+        return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(main, '_compile_nginx_from_source', compile_source)
+    main._ensure_tengine_from_default_tar()
+    main._ensure_tengine_from_default_tar()
+    archive = build_root / source.name
+    assert archive.read_bytes() == source.read_bytes()
+    assert calls == [(archive, 'tengine-3.2.0-rc6')]
+    assert marker.read_text() == 'last'
+    assert (versions_root / 'tengine-3.2.0-rc6/sbin/nginx').read_bytes() == b'compiled tengine with custom modules'
+
+
+def test_failed_builtin_registration_does_not_publish_partial_archive(tmp_path, monkeypatch):
+    build_root = tmp_path / 'build'
+    build_root.mkdir()
+    source = tmp_path / 'nginx-1.31.9.tar.gz'
+    source.write_bytes(b'source')
+    monkeypatch.setattr(nginx_manager, '_ensure_nginx_dirs', lambda: None)
+    monkeypatch.setattr(nginx_manager, '_get_source_tar_path', lambda version: build_root / source.name)
+
+    def fail_copy(source, destination):
+        Path(destination).write_bytes(b'partial')
+        raise OSError('disk full')
+
+    monkeypatch.setattr(main.shutil, 'copy2', fail_copy)
+    assert main._register_builtin_source(source, '1.31.9') is None
+    assert list(build_root.iterdir()) == []

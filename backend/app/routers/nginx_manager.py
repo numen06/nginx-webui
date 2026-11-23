@@ -76,6 +76,8 @@ class NginxVersionInfo(BaseModel):
     has_source: bool = False
     engine: str = "nginx"
     core_version: Optional[str] = None
+    builtin: bool = False
+    prerelease: bool = False
 
 
 class NginxDownloadRequest(BaseModel):
@@ -343,7 +345,7 @@ def _get_default_nginx_tar_path() -> Optional[Path]:
     # parents[2] -> backend 目录
     backend_dir = Path(__file__).resolve().parents[2]
     default_dir = backend_dir / "default-nginx"
-    preferred = default_dir / "nginx-1.31.8.tar.gz"
+    preferred = default_dir / "nginx-1.31.9.tar.gz"
     if preferred.exists():
         return preferred
 
@@ -364,6 +366,12 @@ def _get_default_nginx_tar_path() -> Optional[Path]:
 
     candidates.sort(key=lambda p: _version_tuple(p.name), reverse=True)
     return candidates[0]
+
+
+def _get_default_tengine_tar_path() -> Optional[Path]:
+    default_dir = Path(__file__).resolve().parents[2] / "default-nginx"
+    source = default_dir / "tengine-3.2.0-rc6.tar.gz"
+    return source if source.is_file() else None
 
 
 def _ensure_nginx_dirs() -> None:
@@ -1100,6 +1108,13 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
     display_executable = str(raw_root / directory / "sbin" / "nginx")
     engine_info = get_engine_info(install_path)
     resolved_version = engine_info["version"]
+    flags = {
+        "builtin": any(
+            source is not None and _infer_version_from_filename(source.name) == directory
+            for source in (_get_default_nginx_tar_path(), _get_default_tengine_tar_path())
+        ),
+        "prerelease": bool(re.search(r"(?:alpha|beta|rc)\d*", resolved_version or "", re.IGNORECASE)),
+    }
     
     # 获取PID文件路径（从配置或默认位置）
     pid_file_path = None
@@ -1125,6 +1140,7 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
 
     if not install_path.exists():
         return NginxVersionInfo(
+            **flags,
             directory=directory,
             version=resolved_version,
             engine=engine_info["engine"],
@@ -1142,6 +1158,7 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
 
     if not executable.exists():
         return NginxVersionInfo(
+            **flags,
             directory=directory,
             version=resolved_version,
             engine=engine_info["engine"],
@@ -1159,6 +1176,7 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
     running = pid is not None
 
     return NginxVersionInfo(
+        **flags,
         directory=directory,
         version=resolved_version,
         engine=engine_info["engine"],
@@ -3170,11 +3188,25 @@ async def check_setup_status(
     # 检查是否有默认nginx压缩包
     default_tar = _get_default_nginx_tar_path()
     default_version = _infer_version_from_filename(default_tar.name) if default_tar else None
+    builtin_engines = []
+    for source in (_get_default_nginx_tar_path(), _get_default_tengine_tar_path()):
+        if source is None:
+            continue
+        directory = _infer_version_from_filename(source.name)
+        info = next((version for version in all_versions if version.directory == directory), None)
+        builtin_engines.append({
+            "engine": "tengine" if directory.startswith("tengine-") else "nginx",
+            "version": directory.removeprefix("tengine-"),
+            "directory": directory,
+            "compiled": bool(info and info.compiled),
+            "prerelease": bool(re.search(r"(?:alpha|beta|rc)\d*", directory, re.IGNORECASE)),
+        })
 
     return {
         "has_compiled_nginx": has_compiled,
         "has_default_tar": default_version is not None,
         "default_version": default_version,
+        "builtin_engines": builtin_engines,
     }
 
 
