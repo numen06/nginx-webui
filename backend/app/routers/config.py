@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.database import get_db
+from app.routers.nginx_manager import _serialize_engine_route
 from app.auth import get_current_user, require_admin, User
 from app.utils.nginx import (
     get_config_content,
@@ -147,6 +148,7 @@ async def get_config(
             "config_path": str(config_path),
             "config_dir": str(config_path.parent),
             "working_config_dir": str(working_dir),
+            "engine": active.get("engine", "nginx") if active else "nginx",
             "nginx_version": nginx_version,
             "nginx_version_detail": nginx_version_detail,
             "active_version": active["version"] if active else None,
@@ -164,6 +166,7 @@ async def get_config(
 
 
 @router.post("", summary="更新 Nginx 配置")
+@_serialize_engine_route
 async def update_config(
     request_data: ConfigUpdateRequest,
     request: Request,
@@ -263,6 +266,7 @@ async def get_config_file(
 
 
 @router.put("/file", summary="写入工作副本配置文件")
+@_serialize_engine_route
 async def update_config_file(
     request_data: ConfigFileUpdateRequest,
     request: Request,
@@ -291,6 +295,7 @@ async def update_config_file(
 
 
 @router.post("/mkdir", summary="创建工作副本配置目录")
+@_serialize_engine_route
 async def mkdir_config_dir(
     request_data: ConfigMkdirRequest,
     request: Request,
@@ -319,6 +324,7 @@ async def mkdir_config_dir(
 
 
 @router.post("/rename", summary="重命名工作副本配置文件或目录")
+@_serialize_engine_route
 async def rename_config_path(
     request_data: ConfigRenameRequest,
     request: Request,
@@ -347,6 +353,7 @@ async def rename_config_path(
 
 
 @router.delete("/file", summary="删除工作副本配置文件或目录")
+@_serialize_engine_route
 async def delete_config_file(
     request: Request,
     path: str = Query(..., description="配置文件或目录相对路径"),
@@ -375,6 +382,7 @@ async def delete_config_file(
 
 
 @router.post("/split-legacy", summary="拆分单文件配置到 conf.d")
+@_serialize_engine_route
 async def split_legacy_nginx_config(
     request: Request,
     current_user: User = Depends(get_current_user),
@@ -416,6 +424,7 @@ async def get_config_merged_preview(current_user: User = Depends(get_current_use
 
 
 @router.post("/reload", summary="重新加载 Nginx 配置")
+@_serialize_engine_route
 async def reload_nginx_config(
     request: Request,
     current_user: User = Depends(require_admin),
@@ -482,6 +491,7 @@ async def reload_nginx_config(
 
 
 @router.post("/apply", summary="强制覆盖配置文件（不重载nginx）")
+@_serialize_engine_route
 async def apply_config(
     request: Request,
     current_user: User = Depends(require_admin),
@@ -682,6 +692,7 @@ async def get_backup_content(
 
 
 @router.post("/restore/{backup_id}", summary="恢复指定备份")
+@_serialize_engine_route
 async def restore_config_backup(
     backup_id: int,
     request: Request,

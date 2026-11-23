@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.database import get_db
+from app.routers.nginx_manager import _serialize_engine_route
 from app.auth import get_current_user, get_current_user_optional_query, require_admin, User
 from app.config import get_config
 from app.utils.audit import create_audit_log, get_client_ip
@@ -246,6 +247,7 @@ async def list_files(
 
 
 @router.post("/upload", summary="上传文件")
+@_serialize_engine_route
 async def upload_file(
     request: Request,
     path: Optional[str] = Form(None, description="上传到的目录路径（相对路径）"),
@@ -739,6 +741,7 @@ async def delete_package(
 
 
 @router.post("/deploy-package", summary="部署静态资源包到 html 目录")
+@_serialize_engine_route
 async def deploy_package(
     request: Request,
     filename: Optional[str] = Form(
@@ -1032,6 +1035,7 @@ async def extract_package(
 
 
 @router.put("/{file_path:path}", summary="修改文件内容")
+@_serialize_engine_route
 async def update_file(
     file_path: str,
     request: Request,
@@ -1085,6 +1089,7 @@ async def update_file(
 
 
 @router.delete("/{file_path:path}", summary="删除文件或目录")
+@_serialize_engine_route
 async def delete_file(
     file_path: str,
     request: Request,
@@ -1135,6 +1140,7 @@ async def delete_file(
 
 
 @router.post("/mkdir", summary="创建目录")
+@_serialize_engine_route
 async def create_directory(
     request: Request,
     path: Optional[str] = Form(None, description="父目录路径（相对路径）"),
@@ -1186,6 +1192,7 @@ async def create_directory(
 
 
 @router.post("/rename/{file_path:path}", summary="重命名文件或目录")
+@_serialize_engine_route
 async def rename_file(
     file_path: str,
     request: Request,
@@ -1337,6 +1344,7 @@ async def get_file(
 
 
 @router.post("/compress", summary="压缩文件夹")
+@_serialize_engine_route
 async def compress_directory(
     request: Request,
     path: str = Form(..., description="要压缩的文件夹路径（相对路径）"),
@@ -1471,6 +1479,7 @@ async def compress_directory(
 
 
 @router.post("/extract", summary="解压压缩包到指定目录")
+@_serialize_engine_route
 async def extract_archive(
     request: Request,
     path: str = Form(..., description="压缩包文件路径（相对路径）"),

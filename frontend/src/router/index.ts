@@ -32,7 +32,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'static-package', name: 'StaticPackage', component: () => import('@/views/StaticPackage.vue'), meta: { title: '静态资源包管理' } },
       { path: 'certificates', name: 'Certificates', component: () => import('@/views/Certificates.vue'), meta: { title: '证书管理' } },
       { path: 'audit', name: 'Audit', component: () => import('@/views/Audit.vue'), meta: { title: '操作日志' } },
-      { path: 'nginx', name: 'Nginx', component: () => import('@/views/Nginx.vue'), meta: { title: 'Nginx 管理', requiresAdmin: true } },
+      { path: 'nginx', name: 'Nginx', component: () => import('@/views/Nginx.vue'), meta: { title: '引擎管理', requiresAdmin: true } },
       { path: 'users', name: 'Users', component: () => import('@/views/Users.vue'), meta: { title: '用户管理', requiresAdmin: true } },
       { path: 'profile', name: 'Profile', component: () => import('@/views/Profile.vue'), meta: { title: '用户中心' } },
     ],

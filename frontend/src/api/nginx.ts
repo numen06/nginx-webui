@@ -7,9 +7,9 @@ export const nginxApi = {
   },
 
   // 获取 Nginx 官方最新版本列表
-  getLatestVersions(limit = 5) {
+  getLatestVersions(limit = 5, engine = 'nginx') {
     return api.get('/nginx/versions/latest', {
-      params: { limit }
+      params: { limit, engine }
     })
   },
 
@@ -135,6 +135,10 @@ export const nginxApi = {
   // 启动指定版本
   startVersion(version) {
     return api.post(`/nginx/versions/${encodeURIComponent(version)}/start`)
+  },
+
+  switchVersion(version) {
+    return api.post(`/nginx/versions/${encodeURIComponent(version)}/switch`, null, { timeout: 120000 })
   },
 
   // 停止指定版本

@@ -304,7 +304,7 @@ onUnmounted(() => {
       <div>
         <h2 class="page-title">仪表盘</h2>
         <p class="page-description">
-          Nginx 运行状态、访问统计和主机资源概览
+          引擎运行状态、访问统计和主机资源概览
           <span v-if="lastUpdatedAt"> · 更新于 {{ formatDateTime(lastUpdatedAt) }}</span>
         </p>
       </div>
@@ -330,7 +330,7 @@ onUnmounted(() => {
       <CardHeader class="border-b p-4 md:p-5">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle class="flex items-center gap-2 text-base"><Server class="size-4 text-primary" />Nginx 运行状态</CardTitle>
+            <CardTitle class="flex items-center gap-2 text-base"><Server class="size-4 text-primary" />{{ nginxStatus.engine === 'tengine' ? 'Tengine' : 'Nginx' }} 运行状态</CardTitle>
             <CardDescription class="mt-1">当前生产实例与统计分析任务</CardDescription>
           </div>
           <div class="flex items-center gap-2">

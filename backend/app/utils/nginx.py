@@ -21,7 +21,7 @@ except ImportError:
     psutil = None
 
 from app.config import get_config
-from app.utils.nginx_versions import get_active_version
+from app.utils.nginx_versions import get_active_version, get_engine_info
 
 
 def _resolve_nginx_executable() -> Optional[Path]:
@@ -1821,6 +1821,7 @@ def get_nginx_status() -> Dict[str, Any]:
         }
         # 如果是通过多版本管理启动的 Nginx，补充当前活动版本号及目录名称
         if active is not None:
+            info.update(get_engine_info(active["install_path"]))
             info["active_version"] = active["version"]
             info["directory"] = active[
                 "directory"

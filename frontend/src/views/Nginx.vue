@@ -11,9 +11,11 @@
             <div class="version-title">
               <div class="version-name">
                 <span class="directory-text">目录：{{ pinnedVersion.directory }}</span>
-                <span class="running-flag">（发布版）</span>
+                <span class="running-flag">{{ pinnedVersion.running ? '（当前引擎）' : '（发布版）' }}</span>
               </div>
               <div class="version-tags">
+                <ui-tag v-if="pinnedVersion.builtin" size="small" type="info">内置</ui-tag>
+                <ui-tag v-if="pinnedVersion.prerelease" size="small" type="warning">预发布</ui-tag>
                 <ui-tag
                   v-if="buildingVersions.includes(pinnedVersion.directory)"
                   type="warning"
@@ -108,6 +110,9 @@
               </ui-button>
             </ui-tooltip>
           </template>
+          <ui-button type="primary" size="small"
+            :disabled="pinnedVersion.running || buildingVersions.includes(pinnedVersion.directory) || !pinnedVersion.compiled"
+            @click="switchVersion(pinnedVersion.directory)">切换使用</ui-button>
           <ui-tooltip class="action-tooltip" content="启动" placement="top">
             <ui-button
               circle
@@ -163,7 +168,7 @@
     <ui-card>
       <template #header>
         <div class="card-header">
-          <span>Nginx 版本列表</span>
+          <span>Nginx / Tengine 引擎管理</span>
           <div class="button-group">
             <ui-button type="primary" @click="downloadDialogVisible = true">
               <ui-icon><Download /></ui-icon>
@@ -206,6 +211,8 @@
                     <span class="directory-text">目录：{{ row.directory }}</span>
                   </div>
                   <div class="version-tags">
+                    <ui-tag v-if="row.builtin" size="small" type="info">内置</ui-tag>
+                    <ui-tag v-if="row.prerelease" size="small" type="warning">预发布</ui-tag>
                     <ui-tag
                       v-if="buildingVersions.includes(row.directory)"
                       type="warning"
@@ -298,6 +305,9 @@
                   <ui-icon><Promotion /></ui-icon>
                 </ui-button>
               </ui-tooltip>
+              <ui-button type="primary" size="small"
+                :disabled="row.running || buildingVersions.includes(row.directory) || !row.compiled"
+                @click="switchVersion(row.directory)">切换使用</ui-button>
               <ui-tooltip class="action-tooltip" content="启动" placement="top">
                 <ui-button
                   circle
@@ -355,32 +365,31 @@
     <!-- 在线下载并编译 弹窗 -->
     <ui-dialog
       v-model="downloadDialogVisible"
-      title="在线下载 Nginx 源码包"
+      title="在线下载引擎源码包"
       width="600px"
       :close-on-click-modal="false"
       @close="resetDownloadForm"
     >
       <ui-form :model="downloadForm" label-width="100px">
+        <ui-form-item label="引擎">
+          <ui-select v-model="downloadForm.engine" @change="handleEngineChange">
+            <ui-option label="Nginx" value="nginx" />
+            <ui-option label="Tengine" value="tengine" />
+          </ui-select>
+        </ui-form-item>
         <ui-form-item label="版本号">
           <div style="display: flex; gap: 8px; align-items: center; width: 100%">
-            <ui-select
+            <input
               v-model="downloadForm.version"
-              filterable
-              allow-create
-              default-first-option
-              placeholder="选择或输入版本号，例如：1.28.0"
-              style="flex: 1"
-              @change="handleVersionChange"
-            >
-              <ui-option-group label="最新版本（来自 nginx.org）">
-                <ui-option
-                  v-for="item in builtinVersions"
-                  :key="item"
-                  :label="item"
-                  :value="item"
-                />
-              </ui-option-group>
-            </ui-select>
+              list="web-engine-versions"
+              aria-label="引擎版本号"
+              :placeholder="downloadForm.engine === 'tengine' ? '选择或输入版本，例如 3.1.0' : '选择或输入版本，例如 1.31.10'"
+              class="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-sm"
+              @input="handleVersionChange"
+            />
+            <datalist id="web-engine-versions">
+              <option v-for="item in builtinVersions" :key="item" :value="item" />
+            </datalist>
             <ui-button
               type="info"
               :loading="loadingLatestVersions"
@@ -392,6 +401,9 @@
             </ui-button>
           </div>
         </ui-form-item>
+        <p v-if="downloadForm.engine === 'tengine' && /rc|beta|alpha/i.test(downloadForm.version)" class="mb-3 text-sm text-amber-400">
+          当前选择的是 Tengine 预发布版本，适合测试验证。
+        </p>
         <ui-form-item label="下载地址">
           <ui-input
             v-model="downloadForm.url"
@@ -481,13 +493,19 @@
     <!-- 上传源码包并编译 弹窗 -->
     <ui-dialog
       v-model="uploadDialogVisible"
-      title="上传 Nginx 源码包"
-      description="上传源码压缩包后将自动进入编译流程。"
+      title="上传引擎源码包"
+      description="支持 Nginx 和 Tengine 源码包，上传后可在列表中编译。"
       width="600px"
       :close-on-click-modal="false"
       @closed="resetUploadSelection"
     >
       <ui-form label-width="100px">
+        <ui-form-item label="引擎">
+          <ui-select v-model="uploadEngine">
+            <ui-option label="Nginx" value="nginx" />
+            <ui-option label="Tengine" value="tengine" />
+          </ui-select>
+        </ui-form-item>
         <ui-form-item label="源码包">
           <ui-upload
             ref="uploadRef"
@@ -504,7 +522,7 @@
             </ui-button>
             <template #tip>
               <div class="ui-upload__tip">
-                仅支持 .tar.gz / .tgz 的 nginx 源码包，示例：nginx-1.28.0.tar.gz
+                支持 .tar.gz / .tgz，例如 nginx-1.31.10.tar.gz、tengine-3.2.0-rc6.tar.gz
               </div>
             </template>
           </ui-upload>
@@ -512,7 +530,7 @@
         <ui-form-item label="版本号">
           <ui-input
             v-model="uploadVersion"
-            placeholder="可留空，将从文件名 nginx-&lt;version&gt;.tar.gz 中推断"
+            placeholder="可留空，将从 nginx- 或 tengine- 开头的文件名推断"
           />
         </ui-form-item>
       </ui-form>
@@ -663,7 +681,7 @@ import {
 } from '@/components/icons'
 
 const versions = ref([])
-const pinnedVersion = computed(() => versions.value.find((item) => item.directory === 'last'))
+const pinnedVersion = computed(() => versions.value.find((item) => item.running) || versions.value.find((item) => item.directory === 'last'))
 const sortedVersions = computed(() => {
   if (!versions.value || versions.value.length === 0) {
     return []
@@ -672,18 +690,19 @@ const sortedVersions = computed(() => {
     return versions.value
   }
   return [
-    ...versions.value.filter((item) => item.directory !== 'last')
+    ...versions.value.filter((item) => item.directory !== pinnedVersion.value.directory)
   ]
 })
 // 常用 Nginx 版本列表，用于下拉选择；也可以手动输入任意版本号
 const builtinVersions = ref([
-  '1.28.0', // mainline
+  '1.31.10', // mainline
   '1.26.2',
   '1.24.0',
   '1.22.1'
 ])
 const loadingLatestVersions = ref(false)
 const downloadForm = ref({
+  engine: 'nginx',
   version: '',
   url: ''
 })
@@ -707,7 +726,7 @@ const formatVersionLabel = (info) => {
   if (!info || typeof info !== 'object') {
     return '未知'
   }
-  return info.version || '未知'
+  return `${info.engine === 'tengine' ? 'Tengine' : 'Nginx'} ${info.version || '未知'}`
 }
 
 const getDisplayLabelByDirectory = (directory) => {
@@ -715,9 +734,9 @@ const getDisplayLabelByDirectory = (directory) => {
   const target = versions.value.find((item) => item.directory === directory)
   if (target && target.version) {
     if (target.version !== target.directory) {
-      return `${target.version}（目录 ${target.directory}）`
+      return `${formatVersionLabel(target)}（目录 ${target.directory}）`
     }
-    return target.version
+    return formatVersionLabel(target)
   }
   return target?.directory || directory
 }
@@ -735,6 +754,7 @@ const setBuilding = (directory, building) => {
 const uploadRef = ref(null)
 const selectedFile = ref(null)
 const uploadVersion = ref('')
+const uploadEngine = ref('nginx')
 const uploading = ref(false)
 const uploadDialogVisible = ref(false)
 
@@ -789,8 +809,10 @@ const loadVersions = async () => {
 
 const loadLatestVersions = async () => {
   loadingLatestVersions.value = true
+  const engine = downloadForm.value.engine
   try {
-    const response = await nginxApi.getLatestVersions(5)
+    const response = await nginxApi.getLatestVersions(5, engine)
+    if (engine !== downloadForm.value.engine) return
     if (response.success && response.versions && response.versions.length > 0) {
       builtinVersions.value = response.versions
       ElMessage.success(`已获取 ${response.versions.length} 个最新版本`)
@@ -804,7 +826,17 @@ const loadLatestVersions = async () => {
   }
 }
 
+const handleEngineChange = () => {
+  downloadForm.value.version = ''
+  downloadForm.value.url = ''
+  urlCheckResult.value = null
+  builtinVersions.value = downloadForm.value.engine === 'tengine' ? ['3.1.0'] : ['1.31.10', '1.28.0']
+}
+
 const getDefaultUrl = () => {
+  if (downloadForm.value.engine === 'tengine') {
+    return `https://github.com/alibaba/tengine/archive/refs/tags/${downloadForm.value.version || '<version>'}.tar.gz`
+  }
   if (downloadForm.value.version) {
     return `https://nginx.org/download/nginx-${downloadForm.value.version}.tar.gz`
   }
@@ -816,7 +848,7 @@ const handleVersionChange = () => {
   if (downloadForm.value.version) {
     const defaultUrl = getDefaultUrl()
     // 如果当前 URL 为空或者是默认地址格式，则自动填充
-    if (!downloadForm.value.url || downloadForm.value.url.includes('nginx.org/download/nginx-')) {
+    if (!downloadForm.value.url || downloadForm.value.url.includes('nginx.org/download/nginx-') || downloadForm.value.url.includes('github.com/alibaba/tengine/archive/')) {
       downloadForm.value.url = defaultUrl
     }
     // 重置检查结果
@@ -1081,6 +1113,7 @@ const stopProgressPolling = () => {
 
 const resetDownloadForm = () => {
   downloadForm.value = {
+    engine: 'nginx',
     version: '',
     url: ''
   }
@@ -1101,7 +1134,9 @@ const handleDownload = async () => {
     return
   }
   
-  const targetVersion = downloadForm.value.version
+  const targetVersion = downloadForm.value.engine === 'tengine'
+    ? `tengine-${downloadForm.value.version.replace(/^tengine-/, '')}`
+    : downloadForm.value.version
   // 如果没有输入 URL，使用默认地址
   const downloadUrl = downloadForm.value.url || getDefaultUrl()
   
@@ -1117,7 +1152,8 @@ const handleDownload = async () => {
   try {
     // 启动下载任务（后端会立即返回，下载在后台进行）
     await nginxApi.downloadAndBuild({
-      version: targetVersion,
+      version: downloadForm.value.version,
+      engine: downloadForm.value.engine,
       url: downloadUrl
     })
     
@@ -1169,6 +1205,7 @@ const handleDownload = async () => {
 
 const handleFileChange = (file) => {
   selectedFile.value = file.raw
+  if (file.raw?.name?.toLowerCase().startsWith('tengine-')) uploadEngine.value = 'tengine'
 }
 
 const handleFileRemove = () => {
@@ -1180,6 +1217,7 @@ const resetUploadSelection = () => {
   uploadRef.value?.clearFiles()
   selectedFile.value = null
   uploadVersion.value = ''
+  uploadEngine.value = 'nginx'
 }
 
 const handleUpload = async () => {
@@ -1190,6 +1228,7 @@ const handleUpload = async () => {
 
   const formData = new FormData()
   formData.append('file', selectedFile.value)
+  formData.append('engine', uploadEngine.value)
   if (uploadVersion.value) {
     formData.append('version', uploadVersion.value)
   }
@@ -1197,7 +1236,7 @@ const handleUpload = async () => {
   uploading.value = true
   try {
     await nginxApi.uploadAndBuild(formData, undefined)
-    ElMessage.success('上传并编译任务完成')
+    ElMessage.success('源码包已上传，可在列表中执行编译')
     await loadVersions()
     // 重置选择
     if (uploadRef.value) {
@@ -1215,17 +1254,38 @@ const handleUpload = async () => {
 const startVersion = async (directory) => {
   try {
     await nginxApi.startVersion(directory)
-    ElMessage.success(`已启动 Nginx ${getDisplayLabelByDirectory(directory)}`)
+    ElMessage.success(`已启动 ${getDisplayLabelByDirectory(directory)}`)
     await loadVersions()
   } catch (error) {
     ElMessage.error(error.detail || '启动失败')
   }
 }
 
+const switchVersion = async (directory) => {
+  try {
+    await ElMessageBox.confirm(
+      `将当前站点配置和静态文件迁移到 ${getDisplayLabelByDirectory(directory)}。系统会先测试配置，再切换引擎，启动失败时尝试恢复原引擎。切换可能短暂中断访问，长连接最多等待 10 秒后关闭。`,
+      '切换引擎', { confirmButtonText: '切换使用', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  setBuilding(directory, true)
+  try {
+    const result = await nginxApi.switchVersion(directory)
+    ElMessage.success(result.message || '引擎切换成功')
+  } catch (error) {
+    ElMessage.error(error.detail || '引擎切换失败')
+  } finally {
+    setBuilding(directory, false)
+    await loadVersions()
+  }
+}
+
 const stopVersion = async (directory) => {
   try {
     await nginxApi.stopVersion(directory)
-    ElMessage.success(`已停止 Nginx ${getDisplayLabelByDirectory(directory)}`)
+    ElMessage.success(`已停止 ${getDisplayLabelByDirectory(directory)}`)
     await loadVersions()
   } catch (error) {
     ElMessage.error(error.detail || '停止失败')
@@ -1235,7 +1295,7 @@ const stopVersion = async (directory) => {
 const forceStopVersion = async (directory) => {
   try {
     await nginxApi.forceStopVersion(directory)
-    ElMessage.success(`已强制停止 Nginx ${getDisplayLabelByDirectory(directory)}`)
+    ElMessage.success(`已强制停止 ${getDisplayLabelByDirectory(directory)}`)
     await loadVersions()
   } catch (error) {
     ElMessage.error(error.detail || '强制停止失败')

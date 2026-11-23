@@ -95,6 +95,8 @@ backend/.coverage
 *.tgz
 !backend/default-nginx/nginx-*.tar.gz
 !backend/default-nginx/nginx-*.tgz
+!backend/default-nginx/tengine-*.tar.gz
+!backend/default-nginx/tengine-*.tgz
 
 # 其他
 .cache/

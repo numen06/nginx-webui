@@ -62,6 +62,7 @@ import { ElMessage, ElMessageBox } from '@/lib/feedback'
 import { formatDateTime } from '@/utils/date'
 
 interface ConfigInfo {
+  engine: string
   nginx_version: string | null
   nginx_version_detail: string | null
   config_path: string | null
@@ -87,6 +88,7 @@ type SidebarTab = 'sites' | 'files'
 const authStore = useAuthStore()
 
 const EMPTY_CONFIG_INFO: ConfigInfo = {
+  engine: 'nginx',
   nginx_version: null,
   nginx_version_detail: null,
   config_path: null,
@@ -148,6 +150,7 @@ function parseSiteLabel(path: string, content: string): string {
 
 function normalizeConfigInfo(response: ConfigInfoResponse): ConfigInfo {
   return {
+    engine: response.engine || 'nginx',
     nginx_version: response.nginx_version || null,
     nginx_version_detail: response.nginx_version_detail || null,
     config_path: response.config_path || null,
@@ -605,7 +608,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
           <Badge :variant="configInfo.pending_changes ? 'secondary' : 'default'">
             {{ configInfo.pending_changes ? '待应用' : '已同步' }}
           </Badge>
-          <span class="shrink-0 font-medium">Nginx {{ loading ? '加载中' : (configInfo.nginx_version || '未知') }}</span>
+          <span class="shrink-0 font-medium">{{ configInfo.engine === 'tengine' ? 'Tengine' : 'Nginx' }} {{ loading ? '加载中' : (configInfo.nginx_version || '未知') }}</span>
           <span class="hidden text-muted-foreground xl:inline">·</span>
           <span class="hidden min-w-0 truncate font-mono text-muted-foreground xl:inline" :title="configInfo.config_dir || ''">
             配置 {{ configInfo.config_dir || '未知' }}
