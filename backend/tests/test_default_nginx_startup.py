@@ -88,8 +88,8 @@ def test_builtin_tengine_is_prepared_once_without_switching_existing_engine(tmp_
         return SimpleNamespace(success=True)
 
     monkeypatch.setattr(main, '_compile_nginx_from_source', compile_source)
-    main._ensure_tengine_from_default_tar()
-    main._ensure_tengine_from_default_tar()
+    assert main._ensure_tengine_from_default_tar() == 'tengine-3.2.0-rc6'
+    assert main._ensure_tengine_from_default_tar() == 'tengine-3.2.0-rc6'
     archive = build_root / source.name
     assert archive.read_bytes() == source.read_bytes()
     assert calls == [(archive, 'tengine-3.2.0-rc6')]

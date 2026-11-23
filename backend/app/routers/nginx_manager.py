@@ -345,7 +345,7 @@ def _get_default_nginx_tar_path() -> Optional[Path]:
     # parents[2] -> backend 目录
     backend_dir = Path(__file__).resolve().parents[2]
     default_dir = backend_dir / "default-nginx"
-    preferred = default_dir / "nginx-1.31.9.tar.gz"
+    preferred = default_dir / "nginx-1.31.10.tar.gz"
     if preferred.exists():
         return preferred
 

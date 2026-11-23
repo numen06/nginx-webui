@@ -182,24 +182,28 @@ def _ensure_last_nginx_from_default_tar() -> None:
     print(f"✓ {up.get('message', '运行版 Nginx (last) 已就绪')}")
 
 
-def _ensure_tengine_from_default_tar() -> None:
-    """Make the bundled Tengine available for switching after first startup."""
+def _ensure_tengine_from_default_tar() -> str | None:
+    """Prepare the bundled Tengine and return its runnable directory."""
     from app.routers.nginx_manager import _infer_version_from_filename
 
     source = _get_default_tengine_tar_path()
     if source is None:
-        return
+        return None
     version = _infer_version_from_filename(source.name)
     if not version:
-        return
+        return None
     build_tar = _register_builtin_source(source, version)
-    if build_tar is None or _get_nginx_executable(_get_install_path(version)).exists():
-        return
+    executable = _get_nginx_executable(_get_install_path(version))
+    if executable.is_file():
+        return version
+    if build_tar is None:
+        return None
     result = _compile_nginx_from_source(build_tar, version, None, None)
     if not result.success:
         logging.error("[startup] 内置 Tengine 编译失败，可在引擎管理中重试: %s", result.message)
-    else:
-        logging.info("[startup] 内置 Tengine 已就绪: %s", version)
+        return None
+    logging.info("[startup] 内置 Tengine 已就绪: %s", version)
+    return version if executable.is_file() else None
 
 
 @app.on_event("startup")
@@ -268,7 +272,7 @@ async def startup_event():
     try:
         # 先登记镜像内置源码包；无 last 时再自动编译并同步到 last
         _ensure_last_nginx_from_default_tar()
-        _ensure_tengine_from_default_tar()
+        builtin_tengine = _ensure_tengine_from_default_tar()
 
         # 检查是否有运行中的nginx
         active = get_active_version()
@@ -286,7 +290,11 @@ async def startup_event():
                     version_to_start = last_started
                     print(f"检测到最后执行的 Nginx 版本: {last_started}")
 
-            # 2. 如果没有最后执行的版本或该版本不存在，尝试启动发布版（last目录）
+            # 全新安装默认启动内置 Tengine，已有安装优先保留上次选择。
+            if version_to_start is None and builtin_tengine:
+                version_to_start = builtin_tengine
+
+            # 尝试启动发布版（last目录）
             if version_to_start is None:
                 last_install_path = _get_install_path("last")
                 last_executable = _get_nginx_executable(last_install_path)
