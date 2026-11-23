@@ -118,7 +118,7 @@ const navigation: NavigationGroup[] = [
   {
     label: '运维',
     items: [
-      { label: 'Nginx 管理', path: '/nginx', icon: Settings2, admin: true },
+      { label: '引擎管理', path: '/nginx', icon: Settings2, admin: true },
       { label: '证书管理', path: '/certificates', icon: ShieldCheck },
       { label: '文件管理', path: '/files', icon: FolderTree },
       { label: '静态资源包', path: '/static-package', icon: FileArchive },

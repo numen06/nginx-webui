@@ -17,11 +17,6 @@ def hide_server_signature(source_dir: Path) -> None:
         "ngx_http_header_filter_module.c": (server_check, hidden_server_check, 2),
         "v2/ngx_http_v2_filter_module.c": (server_check, hidden_server_check, 2),
         "v3/ngx_http_v3_filter_module.c": (server_check, hidden_server_check, 2),
-        "ngx_http_special_response.c": (
-            'static u_char ngx_http_error_tail[] =\n"<hr><center>nginx</center>" CRLF\n',
-            "static u_char ngx_http_error_tail[] =\n",
-            1,
-        ),
         "ngx_http_core_module.c": (
             "ngx_conf_merge_uint_value(conf->server_tokens, prev->server_tokens,\n"
             "                              NGX_HTTP_SERVER_TOKENS_ON);",
@@ -44,6 +39,31 @@ def hide_server_signature(source_dir: Path) -> None:
 
     for path, content in updated.items():
         path.write_text(content, encoding="utf-8")
+
+    responses = http / "ngx_http_special_response.c"
+    content = responses.read_text(encoding="utf-8")
+    if "static u_char ngx_http_error_tail[] =" not in content:
+        raise ValueError("无法隐藏错误页服务标识，源码结构不匹配")
+    for name in ("nginx", "tengine"):
+        content = content.replace(f'"<hr><center>{name}</center>" CRLF\n', '"" CRLF\n')
+    content = content.replace('"<hr/>Powered by " TENGINE;', '"";')
+    content = content.replace('"<hr/>Powered by " TENGINE_VER_BUILD;', '"";')
+    content = content.replace('"<hr/>Powered by ";', '"";')
+    responses.write_text(content, encoding="utf-8")
+
+    core = http / "ngx_http_core_module.c"
+    content = core.read_text(encoding="utf-8")
+    content = content.replace(
+        "ngx_conf_merge_uint_value(conf->server_tag_type, prev->server_tag_type,\n"
+        "                              NGX_HTTP_SERVER_TAG_ON);",
+        "ngx_conf_merge_uint_value(conf->server_tag_type, prev->server_tag_type,\n"
+        "                              NGX_HTTP_SERVER_TAG_OFF);",
+    )
+    content = content.replace(
+        "ngx_conf_merge_value(conf->server_info, prev->server_info, 1);",
+        "ngx_conf_merge_value(conf->server_info, prev->server_info, 0);",
+    )
+    core.write_text(content, encoding="utf-8")
 
     # Only touch the sample pages shipped in the source archive.
     index = source_dir / "html" / "index.html"

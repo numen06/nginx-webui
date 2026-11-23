@@ -16,6 +16,51 @@ from app.config import get_config
 _VERSION_METADATA_FILENAME = ".nginx-version"
 
 
+def get_engine_info(install_path: Path) -> Dict[str, Any]:
+    """Identify the engine independently of its managed binary filename."""
+    metadata = install_path / _VERSION_METADATA_FILENAME
+    try:
+        label = metadata.read_text(encoding="utf-8").strip() if metadata.is_file() else install_path.name
+    except (OSError, UnicodeError):
+        label = install_path.name
+    engine = "tengine" if label.startswith("tengine-") else "nginx"
+    version = label.removeprefix("tengine-") if label != "last" else None
+    core_version = None
+    executable = install_path / "sbin" / "nginx"
+    if executable.is_file():
+        try:
+            result = subprocess.run([str(executable), "-v"], capture_output=True, text=True, timeout=5)
+            output = (result.stdout or "") + (result.stderr or "")
+            tengine = re.search(r"Tengine/([\w.\-]+)", output, re.IGNORECASE)
+            nginx = re.search(r"nginx/([\w.\-]+)", output)
+            if tengine:
+                engine = "tengine"
+                if not label.startswith("tengine-"):
+                    version = tengine.group(1)
+            elif nginx:
+                engine = "nginx"
+                version = nginx.group(1)
+            if nginx:
+                core_version = nginx.group(1)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {"engine": engine, "version": version, "core_version": core_version}
+
+
+def process_belongs_to_version(pid: int, install_path: Path) -> bool:
+    """Ignore stale PID files, reused PIDs and another engine's master."""
+    import psutil
+
+    try:
+        process = psutil.Process(pid)
+        command = " ".join(process.cmdline())
+        return process.status() != psutil.STATUS_ZOMBIE and "master process" in command and (
+            str(install_path / "sbin" / "nginx") in command
+        )
+    except (psutil.NoSuchProcess, psutil.AccessDenied, ValueError):
+        return False
+
+
 def _get_versions_root() -> Path:
     """
     获取 Nginx 多版本安装根目录（绝对路径）
@@ -154,7 +199,7 @@ def _find_pid_for_version(install_path: Path) -> Optional[int]:
                         content = pid_path.read_text(encoding="utf-8").strip()
                         if content:
                             pid = int(content)
-                            if _check_process_running(pid):
+                            if process_belongs_to_version(pid, install_path):
                                 logger.info(
                                     f"[nginx_versions] 从配置指定的PID文件找到运行中的进程: PID={pid}"
                                 )
@@ -181,7 +226,7 @@ def _find_pid_for_version(install_path: Path) -> Optional[int]:
             content = pid_file.read_text(encoding="utf-8").strip()
             if content:
                 pid = int(content)
-                if _check_process_running(pid):
+                if process_belongs_to_version(pid, install_path):
                     logger.info(
                         f"[nginx_versions] 从默认位置找到运行中的进程: PID={pid}, 文件={pid_file}"
                     )
@@ -203,7 +248,7 @@ def _find_pid_for_version(install_path: Path) -> Optional[int]:
                 content = pid_path.read_text(encoding="utf-8").strip()
                 if content:
                     pid = int(content)
-                    if _check_process_running(pid):
+                    if process_belongs_to_version(pid, install_path):
                         # 验证这个PID对应的nginx确实是这个版本的
                         try:
                             result = subprocess.run(
@@ -260,7 +305,12 @@ def get_active_version() -> Optional[Dict[str, Any]]:
 
     active: Optional[Dict[str, Any]] = None
 
-    for child in sorted(versions_root.iterdir()):
+    marker = versions_root / ".last_started_version"
+    try:
+        selected = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+    except (OSError, UnicodeError):
+        selected = ""
+    for child in sorted(versions_root.iterdir(), key=lambda path: (path.name != selected, path.name)):
         if not child.is_dir():
             continue
 
@@ -281,6 +331,7 @@ def get_active_version() -> Optional[Dict[str, Any]]:
             "version": resolved_version,
             "install_path": install_path,
             "executable": executable,
+            **get_engine_info(install_path),
         }
         # 按名称排序后的第一个运行中的版本，直接返回
         break

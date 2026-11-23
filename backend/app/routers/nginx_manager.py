@@ -12,12 +12,19 @@ import time
 import ssl
 import threading
 import re
+from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
-from typing import List, Optional, Dict, Callable
+from typing import List, Optional, Dict, Callable, Literal
 from urllib.parse import urlparse
 from urllib.request import urlopen, build_opener, HTTPHandler, HTTPSHandler
 from urllib.request import Request as URLRequest
 from urllib.error import HTTPError, URLError
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 from fastapi import (
     APIRouter,
@@ -40,6 +47,7 @@ from app.config import get_config
 from app.database import get_db
 from app.utils.audit import create_audit_log, get_client_ip
 from app.utils.nginx_status_cache import clear_nginx_status_cache
+from app.utils.nginx_versions import get_engine_info, _find_pid_for_version
 
 
 router = APIRouter(prefix="/api/nginx", tags=["nginx"])
@@ -66,6 +74,8 @@ class NginxVersionInfo(BaseModel):
     compiled: bool = False
     # 是否已准备好源码包（build_root 中存在对应 tar.gz / tgz）
     has_source: bool = False
+    engine: str = "nginx"
+    core_version: Optional[str] = None
 
 
 class NginxDownloadRequest(BaseModel):
@@ -73,6 +83,7 @@ class NginxDownloadRequest(BaseModel):
 
     version: str
     url: Optional[str] = None
+    engine: Literal["nginx", "tengine"] = "nginx"
 
 
 class NginxBuildResult(BaseModel):
@@ -137,7 +148,53 @@ def _get_versions_root_raw() -> Path:
 
 def _get_install_path(version: str) -> Path:
     """根据版本号获取安装路径"""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", version):
+        raise HTTPException(status_code=400, detail="版本名称无效")
     return _get_versions_root() / version
+
+
+@contextmanager
+def _engine_operation():
+    """Serialize lifecycle changes across threads and API workers."""
+    root = _get_versions_root()
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".engine-operation.lock").open("a+b") as lock:
+        if os.name == "nt":
+            if lock.tell() == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+        try:
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise HTTPException(status_code=409, detail="引擎正在编译或切换，请稍后重试")
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _serialize_engine_operation(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with _engine_operation():
+            return function(*args, **kwargs)
+    return wrapped
+
+
+def _serialize_engine_route(function):
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        with _engine_operation():
+            return await function(*args, **kwargs)
+    return wrapped
 
 
 def _get_last_started_version_file() -> Path:
@@ -146,14 +203,12 @@ def _get_last_started_version_file() -> Path:
 
 
 def _save_last_started_version(version: str) -> None:
-    """保存最后启动的nginx版本"""
-    try:
-        version_file = _get_last_started_version_file()
-        version_file.parent.mkdir(parents=True, exist_ok=True)
-        version_file.write_text(version, encoding="utf-8")
-    except Exception:
-        # 保存失败不影响主流程
-        pass
+    """Persist the selected engine only after its startup has succeeded."""
+    version_file = _get_last_started_version_file()
+    version_file.parent.mkdir(parents=True, exist_ok=True)
+    pending = version_file.with_suffix(".tmp")
+    pending.write_text(version, encoding="utf-8")
+    pending.replace(version_file)
 
 
 def _get_last_started_version() -> Optional[str]:
@@ -277,7 +332,9 @@ def _get_build_logs_dir() -> Path:
 
 def _get_source_tar_path(version: str) -> Path:
     """根据版本号获取源码包 tar.gz 路径"""
-    return _get_build_root() / f"nginx-{version}.tar.gz"
+    _get_install_path(version)
+    filename = version if version.startswith("tengine-") else f"nginx-{version}"
+    return _get_build_root() / f"{filename}.tar.gz"
 
 
 def _get_default_nginx_tar_path() -> Optional[Path]:
@@ -675,6 +732,7 @@ def _backup_protected_dirs(install_path: Path) -> Dict[str, Path]:
     return backups
 
 
+@_serialize_engine_operation
 def _upgrade_to_production_version(version: str) -> Dict[str, any]:
     """
     将指定版本升级到运行版（复制到 last 目录）
@@ -692,6 +750,8 @@ def _upgrade_to_production_version(version: str) -> Dict[str, any]:
             "version": str
         }
     """
+    if _get_version_status("last").running:
+        return {"success": False, "message": "运行版正在使用，请使用切换功能或先停止运行版", "version": version}
     source_install_path = _get_install_path(version)
     target_install_path = _get_versions_root() / "last"
 
@@ -796,6 +856,7 @@ def _restore_protected_dirs(install_path: Path, backups: Dict[str, Path]) -> Non
                 shutil.copytree(backup_path, target_dir, dirs_exist_ok=True)
 
 
+@_serialize_engine_operation
 def _compile_nginx_from_source(
     source_tar: Path,
     version: str,
@@ -812,6 +873,8 @@ def _compile_nginx_from_source(
         log_callback: 日志回调函数，用于实时输出日志
     """
     _ensure_nginx_dirs()
+    if _find_pid_for_version(_get_install_path(version)) is not None:
+        raise HTTPException(status_code=409, detail="该版本正在运行，请先停止后再编译")
     build_root = _get_build_root()
 
     logs: list[str] = []
@@ -860,11 +923,15 @@ def _compile_nginx_from_source(
 
         _log("正在解压源码包...")
         with tarfile.open(source_tar, "r:gz") as tar:
-            tar.extractall(build_dir)
+            tar.extractall(build_dir, filter="data")
         _log(f"已解压到构建目录: {build_dir}")
 
         source_dir = _detect_source_dir(build_dir)
         _log(f"检测到源码目录: {source_dir}")
+        source_header = (source_dir / "src" / "core" / "nginx.h").read_text(encoding="utf-8")
+        is_tengine = bool(re.search(r"#define\s+TENGINE_VERSION\s+", source_header))
+        if is_tengine != version.startswith("tengine-"):
+            raise ValueError("源码包与选择的引擎不一致，请重新选择引擎并上传")
         hide_server_signature(source_dir)
         _log("已设置默认隐藏 HTTP Server 响应头和错误页服务标识")
 
@@ -898,7 +965,10 @@ def _compile_nginx_from_source(
 
         # 合并默认参数和用户自定义参数
         # --prefix 必须由后台决定，用户不能覆盖
-        configure_cmd = ["./configure", f"--prefix={tmp_install_path}"]
+        configure_cmd = [
+            "./configure", f"--prefix={tmp_install_path}",
+            "--sbin-path=sbin/nginx", "--conf-path=conf/nginx.conf", "--pid-path=logs/nginx.pid",
+        ]
 
         # 添加默认参数
         configure_cmd.extend(default_configure_args)
@@ -907,7 +977,7 @@ def _compile_nginx_from_source(
         if custom_configure_args:
             for arg in custom_configure_args:
                 arg = arg.strip()
-                if arg and not arg.startswith("--prefix"):
+                if arg and not arg.startswith(("--prefix", "--sbin-path", "--conf-path", "--pid-path")):
                     configure_cmd.append(arg)
 
         _log(f"执行配置命令: {' '.join(configure_cmd)}")
@@ -1028,7 +1098,8 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
     raw_root = _get_versions_root_raw()
     display_install_path = str(raw_root / directory)
     display_executable = str(raw_root / directory / "sbin" / "nginx")
-    resolved_version = _resolve_version_label(directory, install_path, executable)
+    engine_info = get_engine_info(install_path)
+    resolved_version = engine_info["version"]
     
     # 获取PID文件路径（从配置或默认位置）
     pid_file_path = None
@@ -1056,6 +1127,8 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
         return NginxVersionInfo(
             directory=directory,
             version=resolved_version,
+            engine=engine_info["engine"],
+            core_version=engine_info["core_version"],
             install_path=display_install_path,
             executable=display_executable,
             running=False,
@@ -1071,6 +1144,8 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
         return NginxVersionInfo(
             directory=directory,
             version=resolved_version,
+            engine=engine_info["engine"],
+            core_version=engine_info["core_version"],
             install_path=display_install_path,
             executable=display_executable,
             running=False,
@@ -1080,23 +1155,14 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
             has_source=source_tar.exists(),
         )
 
-    pid_file = _get_pid_file(install_path)
-    pid: Optional[int] = None
-    running = False
-
-    if pid_file.exists():
-        try:
-            content = pid_file.read_text(encoding="utf-8").strip()
-            if content:
-                pid = int(content)
-                running = _check_process_running(pid)
-        except Exception:
-            pid = None
-            running = False
+    pid = _find_pid_for_version(install_path)
+    running = pid is not None
 
     return NginxVersionInfo(
         directory=directory,
         version=resolved_version,
+        engine=engine_info["engine"],
+        core_version=engine_info["core_version"],
         install_path=display_install_path,
         executable=display_executable,
         running=running,
@@ -1107,156 +1173,177 @@ def _get_version_status(directory: str) -> NginxVersionInfo:
     )
 
 
+def _run_engine_command(install_path: Path, *arguments: str) -> None:
+    result = subprocess.run(
+        [str(_get_nginx_executable(install_path)), "-p", str(install_path) + "/",
+         "-c", str(install_path / "conf" / "nginx.conf"), *arguments],
+        capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError((result.stdout + result.stderr).strip())
+
+
+def _stop_and_wait(install_path: Path) -> None:
+    pid = _find_pid_for_version(install_path)
+    if pid is None:
+        return
+    _run_engine_command(install_path, "-s", "quit")
+    deadline = time.monotonic() + 10
+    while _find_pid_for_version(install_path) is not None:
+        if time.monotonic() >= deadline:
+            # Long-lived connections must not leave an exiting master serving
+            # as the purported rollback target.
+            _run_engine_command(install_path, "-s", "stop")
+            deadline = time.monotonic() + 5
+            while _find_pid_for_version(install_path) is not None:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("旧引擎停止超时，请检查进程状态")
+                time.sleep(0.1)
+            return
+        time.sleep(0.1)
+
+
+def _start_and_verify(install_path: Path) -> None:
+    _run_engine_command(install_path)
+    deadline = time.monotonic() + 5
+    while _find_pid_for_version(install_path) is None:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("启动命令已返回，但没有检测到目标引擎的主进程")
+        time.sleep(0.1)
+
+
+@_serialize_engine_operation
 def _start_nginx_version_internal(version: str) -> Dict[str, any]:
-    """
-    内部函数：启动指定版本的 Nginx（不依赖HTTP请求和用户认证）
-
-    Returns:
-        dict: {
-            "success": bool,
-            "message": str,
-            "version": Optional[str]
-        }
-    """
+    """Test before stopping another version, and recover it if startup fails."""
     install_path = _get_install_path(version)
-    executable = _get_nginx_executable(install_path)
-    config = get_config()
-
-    if not install_path.exists() or not executable.exists():
-        return {
-            "success": False,
-            "message": f"Nginx 版本未正确安装: {version}",
-            "version": None,
-        }
-
-    # 检查是否已经在运行
-    current_info = _get_version_status(version)
-    if current_info.running:
-        return {
-            "success": True,
-            "message": f"Nginx 版本 {version} 已在运行",
-            "version": version,
-        }
-
-    # 确保系统只有一个nginx在运行：先停止所有其他正在运行的版本
-    all_versions = _list_all_versions()
-    for v_info in all_versions:
-        if v_info.directory != version and v_info.running:
-            # 停止其他正在运行的版本
+    stopped = []
+    start_attempted = False
+    try:
+        if _find_pid_for_version(install_path) is not None:
+            return {"success": True, "message": "该版本已在运行", "version": version}
+        if not _get_nginx_executable(install_path).exists():
+            raise RuntimeError("请先编译该版本")
+        _run_engine_command(install_path, "-t")
+        for info in _list_all_versions():
+            if info.running and info.directory != version:
+                old = _get_install_path(info.directory)
+                stopped.append(old)
+                _stop_and_wait(old)
+        start_attempted = True
+        _start_and_verify(install_path)
+        _save_last_started_version(version)
+        clear_nginx_status_cache()
+        return {"success": True, "message": f"版本 {version} 启动成功", "version": version}
+    except Exception as error:
+        recovery_errors = []
+        if start_attempted:
             try:
-                other_install_path = _get_install_path(v_info.directory)
-                other_executable = _get_nginx_executable(other_install_path)
-                other_config_path = other_install_path / "conf" / "nginx.conf"
+                _stop_and_wait(install_path)
+            except Exception as recovery_error:
+                return {"success": False, "message": f"启动失败: {error}；停止目标引擎失败: {recovery_error}", "version": None}
+        for old in stopped:
+            try:
+                if _find_pid_for_version(old) is None:
+                    _start_and_verify(old)
+            except Exception as recovery_error:
+                recovery_errors.append(str(recovery_error))
+        clear_nginx_status_cache()
+        message = f"启动失败: {error}"
+        if recovery_errors:
+            message += "；恢复原引擎失败: " + "; ".join(recovery_errors)
+        elif stopped:
+            message += "；已恢复原引擎"
+        return {"success": False, "message": message, "version": None}
 
-                stop_cmd = [
-                    str(other_executable),
-                    "-c",
-                    str(other_config_path),
-                    "-p",
-                    str(other_install_path),
-                    "-s",
-                    "quit",
-                ]
-                subprocess.run(
-                    stop_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-            except Exception:
-                # 忽略错误，继续执行
-                pass
 
-    # 确保必要目录存在（logs、conf、html 等）
-    (install_path / "logs").mkdir(parents=True, exist_ok=True)
-    (install_path / "conf" / "conf.d").mkdir(parents=True, exist_ok=True)
-    (install_path / "html").mkdir(parents=True, exist_ok=True)
+@_serialize_engine_operation
+def _switch_engine_internal(version: str) -> Dict[str, any]:
+    """Carry the live site to a tested target, retaining its previous files."""
+    target = _get_install_path(version)
+    running = [info for info in _list_all_versions() if info.running]
+    if len(running) > 1:
+        return {"success": False, "message": "检测到多个运行实例，请先停止多余实例"}
+    if running and running[0].directory == version:
+        return {"success": True, "message": "该引擎已在运行", "version": version}
+    if not _get_nginx_executable(target).is_file():
+        return {"success": False, "message": "目标引擎尚未编译"}
 
-    # 使用版本目录下的配置文件（conf/nginx.conf）
-    # 注意：
-    # - 如果文件不存在，则为该版本创建一个默认模板；
-    # - 如果文件已存在，则视为“用户/配置管理页面”已经写入了期望的内容，不再做任何覆盖，
-    #   以免重启 Nginx 时把已生效的配置还原成模板。
-    version_config_path = install_path / "conf" / "nginx.conf"
-    if not version_config_path.exists():
-        _update_nginx_config_for_version(install_path, version)
-
-    # 先测试配置
+    source = _get_install_path(running[0].directory) if running else None
+    backup = _get_versions_root() / ".engine-backups" / version / str(time.time_ns())
+    moved = []
+    stop_attempted = False
+    target_start_attempted = False
     try:
-        test_cmd = [
-            str(executable),
-            "-t",
-            "-c",
-            str(version_config_path),
-            "-p",
-            str(install_path),
-        ]
-        test_result = subprocess.run(
-            test_cmd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if test_result.returncode != 0:
-            output = test_result.stdout + test_result.stderr
-            return {
-                "success": False,
-                "message": f"配置测试失败: {output}",
-                "version": None,
-            }
-    except Exception as e:
+        if source:
+            backup.mkdir(parents=True)
+            for name in ("conf", "html", ".webui"):
+                existing = target / name
+                if existing.exists():
+                    existing.rename(backup / name)
+                moved.append(name)
+                if (source / name).exists():
+                    shutil.copytree(source / name, existing, symlinks=True)
+
+            # Includes, certificate paths and roots can refer to the old prefix.
+            for directory in (target / "conf", target / ".webui"):
+                if not directory.exists():
+                    continue
+                for path in directory.rglob("*"):
+                    if path.is_file() and not path.is_symlink():
+                        content = path.read_bytes()
+                        updated = content.replace((str(source) + "/").encode(), (str(target) + "/").encode())
+                        if updated != content:
+                            path.write_bytes(updated)
+
+        (target / "logs").mkdir(exist_ok=True)
+        _run_engine_command(target, "-t")
+        if source:
+            stop_attempted = True
+            _stop_and_wait(source)
+        target_start_attempted = True
+        _start_and_verify(target)
+        _save_last_started_version(version)
         return {
-            "success": False,
-            "message": f"配置测试出错: {str(e)}",
-            "version": None,
+            "success": True, "message": f"已切换到 {version}", "version": version,
+            "previous_version": source.name if source else None,
+            "backup_path": str(backup) if source else None,
         }
-
-    # 启动 Nginx（作为守护进程，由其自己在后台运行）
-    # 注意：使用 -p 参数指定prefix，确保配置文件中的相对路径（如 pid logs/nginx.pid）能正确解析
-    try:
-        import logging
-        logger = logging.getLogger(__name__)
-        
-        cmd = [
-            str(executable),
-            "-c",
-            str(version_config_path),
-            "-p",
-            str(install_path),
-        ]
-        logger.info(f"[nginx_manager] 启动nginx命令: {' '.join(cmd)}")
-        
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            output = result.stdout + result.stderr
-            logger.error(f"[nginx_manager] Nginx启动失败: {output}")
-            return {
-                "success": False,
-                "message": f"Nginx 启动失败: {output}",
-                "version": None,
-            }
-        logger.info(f"[nginx_manager] Nginx版本 {version} 启动成功")
-    except Exception as e:
-        logger.error(f"[nginx_manager] Nginx启动异常: {str(e)}")
-        return {
-            "success": False,
-            "message": f"Nginx 启动出错: {str(e)}",
-            "version": None,
-        }
-
-    # 记录最后启动的版本
-    _save_last_started_version(version)
-
-    return {
-        "success": True,
-        "message": f"Nginx 版本 {version} 启动成功",
-        "version": version,
-    }
+    except Exception as error:
+        recovery_errors = []
+        if target_start_attempted:
+            try:
+                _stop_and_wait(target)
+            except Exception as recovery_error:
+                return {"success": False,
+                        "message": f"切换失败: {error}；停止目标引擎失败: {recovery_error}，请检查进程状态",
+                        "backup_path": str(backup) if source else None}
+        for name in reversed(moved):
+            try:
+                current = target / name
+                if current.is_symlink():
+                    current.unlink()
+                elif current.exists():
+                    shutil.rmtree(current)
+                if (backup / name).exists():
+                    (backup / name).rename(current)
+            except OSError as recovery_error:
+                recovery_errors.append(f"恢复 {name} 失败: {recovery_error}")
+        if stop_attempted:
+            try:
+                if _find_pid_for_version(source) is None:
+                    _start_and_verify(source)
+            except Exception as recovery_error:
+                recovery_errors.append(f"恢复原引擎失败: {recovery_error}")
+        message = f"切换失败: {error}"
+        if recovery_errors:
+            message += "；" + "；".join(recovery_errors)
+        elif stop_attempted:
+            message += "；已恢复原引擎"
+        else:
+            message += "；当前引擎继续运行"
+        return {"success": False, "message": message, "backup_path": str(backup) if source else None}
+    finally:
+        clear_nginx_status_cache()
 
 
 def _list_all_versions() -> List[NginxVersionInfo]:
@@ -1270,7 +1357,7 @@ def _list_all_versions() -> List[NginxVersionInfo]:
     versions_root = _get_versions_root()
     if versions_root.exists():
         for child in versions_root.iterdir():
-            if child.is_dir():
+            if child.is_dir() and not child.name.startswith(".") and "_backup" not in child.name:
                 versions.add(child.name)
 
     build_root = _get_build_root()
@@ -1480,6 +1567,8 @@ def _infer_version_from_filename(filename: str) -> Optional[str]:
         name = name[:-7]
     elif name.endswith(".tgz"):
         name = name[:-4]
+    if name.startswith("tengine-"):
+        return name
     if name.startswith("nginx-"):
         return name[len("nginx-") :]
     return None
@@ -1491,6 +1580,7 @@ def _infer_version_from_filename(filename: str) -> Optional[str]:
 )
 async def get_latest_nginx_versions(
     limit: int = 5,
+    engine: Literal["nginx", "tengine"] = "nginx",
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -1511,6 +1601,13 @@ async def get_latest_nginx_versions(
         from bs4 import BeautifulSoup
 
         async with httpx.AsyncClient(timeout=10.0) as client:
+            if engine == "tengine":
+                response = await client.get("https://api.github.com/repos/alibaba/tengine/releases")
+                response.raise_for_status()
+                versions = [release["tag_name"].removeprefix("tengine-") for release in response.json()
+                            if not release.get("draft") and not release.get("prerelease")]
+                return {"success": True, "versions": versions[:max(1, min(limit, 20))],
+                        "message": "已获取 Tengine 正式发布版本；预发布版本可手动输入"}
             response = await client.get("https://nginx.org/download/")
             response.raise_for_status()
 
@@ -1744,6 +1841,9 @@ async def download_and_build_nginx_version(
     下载进度可通过 /versions/download/progress/{version} 接口查询。
     """
     version = payload.version.strip()
+    if payload.engine == "tengine" and not version.startswith("tengine-"):
+        version = f"tengine-{version}"
+    _get_install_path(version)
     if not version:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1755,6 +1855,9 @@ async def download_and_build_nginx_version(
     # 构造默认下载地址
     if payload.url:
         url = payload.url
+    elif version.startswith("tengine-"):
+        tag = version.removeprefix("tengine-")
+        url = f"https://github.com/alibaba/tengine/archive/refs/tags/{tag}.tar.gz"
     else:
         url = f"https://nginx.org/download/nginx-{version}.tar.gz"
 
@@ -1890,6 +1993,7 @@ async def upload_and_build_nginx_version(
     request: Request,
     file: UploadFile = File(...),
     version: Optional[str] = Form(None),
+    engine: Optional[Literal["nginx", "tengine"]] = Form(None),
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> NginxBuildResult:
@@ -1914,6 +2018,8 @@ async def upload_and_build_nginx_version(
 
     inferred_version = _infer_version_from_filename(filename)
     version = (version or inferred_version or "").strip()
+    if engine == "tengine" or (engine is None and (inferred_version or "").startswith("tengine-")):
+        version = "tengine-" + version.removeprefix("tengine-")
     if not version:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2392,6 +2498,29 @@ async def get_nginx_version_status(
 
 
 @router.post(
+    "/versions/{version}/switch",
+    summary="携带当前站点配置切换 Nginx 或 Tengine",
+)
+async def switch_engine_version(
+    version: str,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    from starlette.concurrency import run_in_threadpool
+
+    result = await run_in_threadpool(_switch_engine_internal, version)
+    create_audit_log(
+        db=db, user_id=current_user.id, username=current_user.username,
+        action="web_engine_switch", target=version, details=result,
+        ip_address=get_client_ip(request),
+    )
+    if not result["success"]:
+        raise HTTPException(status_code=400, detail=result["message"])
+    return {**result, "version": _get_version_status(version)}
+
+
+@router.post(
     "/versions/{version}/start",
     summary="启动指定版本的 Nginx",
 )
@@ -2411,168 +2540,24 @@ async def start_nginx_version(
     - 启动新版本前会自动停止所有其他正在运行的版本，确保系统只有一个nginx在运行
     - 所有版本共享统一的配置目录（conf.d）和静态文件目录（html），版本切换时配置和静态文件保持一致
     """
-    install_path = _get_install_path(version)
-    executable = _get_nginx_executable(install_path)
-    config = get_config()
+    from starlette.concurrency import run_in_threadpool
 
-    if not install_path.exists() or not executable.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Nginx 版本未正确安装: {version}",
-        )
-
-    # 如果已经在运行，则直接返回
-    current_info = _get_version_status(version)
-    if current_info.running:
-        return {
-            "success": True,
-            "message": f"Nginx 版本 {version} 已在运行",
-            "version": current_info,
-        }
-
-    # 确保系统只有一个nginx在运行：先停止所有其他正在运行的版本
-    all_versions = _list_all_versions()
-    stopped_versions = []
-    for v_info in all_versions:
-        if v_info.directory != version and v_info.running:
-            # 停止其他正在运行的版本
-            try:
-                other_install_path = _get_install_path(v_info.directory)
-                other_executable = _get_nginx_executable(other_install_path)
-                other_config_path = other_install_path / "conf" / "nginx.conf"
-
-                stop_cmd = [
-                    str(other_executable),
-                    "-c",
-                    str(other_config_path),
-                    "-p",
-                    str(other_install_path),
-                    "-s",
-                    "quit",
-                ]
-                subprocess.run(
-                    stop_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-                stopped_versions.append(v_info.directory)
-            except Exception as e:
-                # 记录错误但继续执行
-                pass
-
-    # 确保必要目录存在（logs、conf、html 等）
-    (install_path / "logs").mkdir(parents=True, exist_ok=True)
-    (install_path / "conf" / "conf.d").mkdir(parents=True, exist_ok=True)
-    (install_path / "html").mkdir(parents=True, exist_ok=True)
-
-    # 使用版本目录下的配置文件（conf/nginx.conf）
-    version_config_path = install_path / "conf" / "nginx.conf"
-    if not version_config_path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Nginx 版本 {version} 的配置文件不存在: {version_config_path}",
-        )
-
-    # IMPORTANT:
-    # 为了保证“配置管理”页面写入并重载后的配置在后续重启 Nginx 时不会被还原，
-    # 这里不再对已经存在的 nginx.conf 做任何自动重写或模板覆盖。
-    # 如果需要使用 conf.d/*.conf，可以在初始模板或通过配置管理显式添加。
-
-    # 先测试配置
-    try:
-        import subprocess
-
-        test_cmd = [
-            str(executable),
-            "-t",
-            "-c",
-            str(version_config_path),
-            "-p",
-            str(install_path),
-        ]
-        test_result = subprocess.run(
-            test_cmd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if test_result.returncode != 0:
-            output = test_result.stdout + test_result.stderr
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"配置测试失败: {output}",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"配置测试出错: {str(e)}",
-        )
-
-    # 启动 Nginx（作为守护进程，由其自己在后台运行）
-    try:
-        import subprocess
-
-        # 使用编译版本自带的配置文件
-        cmd = [
-            str(executable),
-            "-c",
-            str(version_config_path),
-            "-p",
-            str(install_path),
-        ]
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            output = result.stdout + result.stderr
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Nginx 启动失败: {output}",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Nginx 启动出错: {str(e)}",
-        )
-
-    # 记录最后启动的版本
-    _save_last_started_version(version)
-
-    # 写入审计日志
+    result = await run_in_threadpool(_start_nginx_version_internal, version)
     create_audit_log(
-        db=db,
-        user_id=current_user.id,
-        username=current_user.username,
-        action="nginx_version_start",
-        target=version,
-        details={"install_path": str(install_path)},
+        db=db, user_id=current_user.id, username=current_user.username,
+        action="nginx_version_start", target=version, details=result,
         ip_address=get_client_ip(request),
     )
-
-    info = _get_version_status(version)
-
-    # 清除状态缓存（启动后状态已变化）
-    clear_nginx_status_cache()
-
-    return {
-        "success": True,
-        "message": f"Nginx 版本 {version} 启动成功",
-        "version": info,
-    }
+    if not result["success"]:
+        raise HTTPException(status_code=400, detail=result["message"])
+    return {**result, "version": _get_version_status(version)}
 
 
 @router.post(
     "/versions/{version}/stop",
     summary="停止指定版本的 Nginx",
 )
+@_serialize_engine_route
 async def stop_nginx_version(
     version: str,
     request: Request,
@@ -2665,6 +2650,7 @@ async def stop_nginx_version(
     "/versions/{version}/force_stop",
     summary="强制停止指定版本的 Nginx（发送信号终止进程）",
 )
+@_serialize_engine_route
 async def force_stop_nginx_version(
     version: str,
     request: Request,
@@ -2921,6 +2907,7 @@ def _get_port_pids(port: int) -> List[int]:
     "/force_release_http_port",
     summary="强制释放 HTTP 端口（默认 80），终止占用该端口的进程",
 )
+@_serialize_engine_route
 async def force_release_http_port(
     request: Request,
     current_user: User = Depends(require_admin),
@@ -2976,6 +2963,7 @@ async def force_release_http_port(
     "/force_release_nginx_ports",
     summary="强制释放Nginx端口（80和443），终止占用这些端口的进程",
 )
+@_serialize_engine_route
 async def force_release_nginx_ports(
     request: Request,
     current_user: User = Depends(require_admin),
@@ -3081,6 +3069,7 @@ async def force_release_nginx_ports(
     "/versions/{version}",
     summary="删除指定版本的 Nginx（仅在未运行状态下允许）",
 )
+@_serialize_engine_route
 async def delete_nginx_version(
     version: str,
     request: Request,

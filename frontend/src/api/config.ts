@@ -7,6 +7,8 @@ export interface ApiResult {
 
 export interface NginxStatusResponse {
   running: boolean
+  engine?: string
+  core_version?: string | null
   version?: string | null
   directory?: string | null
   pid?: number | string | null
@@ -19,6 +21,7 @@ export interface ConfigInfoResponse extends ApiResult {
   config_path?: string | null
   config_dir?: string | null
   working_config_dir?: string | null
+  engine?: string
   nginx_version?: string | null
   nginx_version_detail?: string | null
   active_version?: string | null

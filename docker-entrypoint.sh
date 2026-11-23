@@ -16,8 +16,21 @@ fi
 if [ ! -e /etc/letsencrypt ]; then ln -s "$CERTBOT_CONFIG_DIR" /etc/letsencrypt; fi
 if [ -L /etc/letsencrypt ]; then echo "Certbot 数据目录: $(readlink -f /etc/letsencrypt)"; fi
 
-# 优先恢复已持久化的 Nginx，避免 WebUI/数据库初始化期间反向代理中断。
-NGINX_HOME=/app/data/nginx/versions/last
+# 优先恢复上次选择的引擎，避免 WebUI/数据库初始化期间反向代理中断。
+ENGINE_ROOT=${NGINX_VERSIONS_ROOT:-${DATA_ROOT:-/app/data}/nginx/versions}
+ENGINE_VERSION=last
+if [ -f "$ENGINE_ROOT/.last_started_version" ]; then
+  SELECTED_VERSION=$(cat "$ENGINE_ROOT/.last_started_version")
+  case "$SELECTED_VERSION" in
+    ""|.*|*[!a-zA-Z0-9._-]*) echo "警告: 已保存的引擎名称无效，尝试运行版" ;;
+    *)
+      if [ -x "$ENGINE_ROOT/$SELECTED_VERSION/sbin/nginx" ]; then
+        ENGINE_VERSION=$SELECTED_VERSION
+      fi
+      ;;
+  esac
+fi
+NGINX_HOME="$ENGINE_ROOT/$ENGINE_VERSION"
 NGINX_BIN="$NGINX_HOME/sbin/nginx"
 NGINX_CONF="$NGINX_HOME/conf/nginx.conf"
 if [ -x "$NGINX_BIN" ] && [ -f "$NGINX_CONF" ]; then

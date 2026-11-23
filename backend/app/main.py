@@ -269,7 +269,7 @@ async def startup_event():
                     # 按版本号排序，优先启动最新版本
                     compiled_versions.sort(key=lambda x: x.version, reverse=True)
                     latest_version = compiled_versions[0]
-                    version_to_start = latest_version.version
+                    version_to_start = latest_version.directory
                     print(
                         f"未找到最后执行的版本或发布版，将启动最新版本: {version_to_start}"
                     )
