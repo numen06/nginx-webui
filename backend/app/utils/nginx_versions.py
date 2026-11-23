@@ -53,9 +53,19 @@ def process_belongs_to_version(pid: int, install_path: Path) -> bool:
 
     try:
         process = psutil.Process(pid)
-        command = " ".join(process.cmdline())
-        return process.status() != psutil.STATUS_ZOMBIE and "master process" in command and (
-            str(install_path / "sbin" / "nginx") in command
+        arguments = process.cmdline()
+        executable = str(install_path / "sbin" / "nginx")
+        command = " ".join(arguments)
+        if process.status() == psutil.STATUS_ZOMBIE or executable not in command:
+            return False
+        if "master process" in command:
+            return True
+        # Emulators can retain the original argv instead of Nginx's process title.
+        # A matching worker child distinguishes the master from its workers.
+        return process.name() == "nginx" and executable in arguments and any(
+            child.name() == "nginx" and executable in child.cmdline()
+            and child.status() != psutil.STATUS_ZOMBIE
+            for child in process.children()
         )
     except (psutil.NoSuchProcess, psutil.AccessDenied, ValueError):
         return False
