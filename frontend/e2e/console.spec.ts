@@ -62,3 +62,25 @@ test('certificate search filters domains and expands file paths', async ({ page 
   await rows.getByText('证书与私钥路径').click()
   await expect(rows.getByText('/ssl/api.example.com/fullchain.pem')).toBeVisible()
 })
+
+test('long release notes scroll without covering actions and a missing Gitee URL has a fallback', async ({ page, isMobile, context }) => {
+  await installApiFixture(page, admin)
+  const body = '更新说明\n'.repeat(50) + 'a'.repeat(200)
+  await page.route('**/api/system/version/check-update', route => route.fulfill({
+    json: { success: true, current_version: '1.2.1', latest_version: '1.2.1', release_body: body, release_url: null },
+  }))
+  await context.route('https://gitee.com/**', route => route.fulfill({ body: 'release' }))
+  await login(page)
+  if (isMobile) await page.getByRole('button', { name: '切换导航栏' }).click()
+  await page.getByRole('button', { name: '版本与更新' }).click()
+  const dialog = page.getByRole('dialog', { name: '版本与更新' })
+  const notes = dialog.getByRole('region', { name: '本版更新' })
+  await expect(notes).toBeVisible()
+  expect(await notes.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await notes.press('End')
+  await expect.poll(() => notes.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  await dialog.getByRole('button', { name: '重新检查' }).click()
+  const opened = context.waitForEvent('page')
+  await dialog.getByRole('button', { name: '在 Gitee 查看' }).click()
+  await expect(await opened).toHaveURL('https://gitee.com/numen06/nginx-webui/releases#release-v1.2.1')
+})
