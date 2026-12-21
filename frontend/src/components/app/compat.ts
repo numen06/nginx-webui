@@ -61,15 +61,17 @@ const UiButton = defineComponent({
       ...attrs,
       type: props.nativeType,
       disabled: props.disabled || props.loading,
-      variant: props.type === 'danger'
-        ? 'destructive'
-        : props.text || props.link || props.plain
-          ? 'ghost'
-          : props.type === 'primary' || props.type === 'success'
-            ? 'default'
-            : 'secondary',
+      variant: props.text || props.link ? 'ghost'
+        : props.type === 'danger' ? 'destructive'
+        : props.plain ? 'outline'
+        : props.type === 'primary' || props.type === 'success' ? 'default'
+        : 'outline',
       size: props.circle ? 'icon' : props.size === 'small' ? 'sm' : props.size === 'large' ? 'lg' : 'default',
-      class: cn(props.circle && 'rounded-full', attrs.class as string),
+      class: cn(props.circle && 'rounded-full',
+        props.link && 'h-8 px-2',
+        props.link && props.type === 'danger' && 'text-rose-400',
+        props.link && props.type === 'primary' && 'text-primary',
+        attrs.class as string),
       onClick: (event: MouseEvent) => emit('click', event),
     }, {
       default: () => [
@@ -93,7 +95,7 @@ const UiCard = defineComponent({
   setup(_, { slots, attrs }) {
     return () => h(Card, { ...attrs, class: cn('gap-0 overflow-hidden py-0', attrs.class as string) }, {
       default: () => [
-        slots.header ? h(CardHeader, { class: 'border-b py-4' }, slots.header()) : null,
+        slots.header ? h(CardHeader, { class: 'border-b py-4 text-base font-semibold' }, slots.header()) : null,
         h(CardContent, { class: 'p-4 md:p-5' }, slots.default?.()),
       ],
     })
@@ -400,8 +402,8 @@ const UiTable = defineComponent({
     }
     return () => h('div', { ...attrs, class: cn('relative w-full overflow-auto rounded-md border', attrs.class as string), style: { maxHeight: props.maxHeight || props.height } }, [
       h('table', { class: 'w-full caption-bottom text-sm' }, [
-        h('thead', { class: 'border-b bg-muted/40' }, [h('tr', null, columns.map(column => h('th', { class: 'h-10 px-3 text-left align-middle font-medium text-muted-foreground', style: { width: column.props.width ? `${column.props.width}px` : undefined, minWidth: column.props.minWidth ? `${column.props.minWidth}px` : undefined, textAlign: column.props.align as string } }, column.slots.header?.({ column: column.props }) || String(column.props.label || ''))))]),
-        h('tbody', { class: 'divide-y' }, props.data.length ? props.data.map((row, index) => h('tr', { class: 'transition-colors hover:bg-muted/35', onClick: () => emit('row-click', row), onDblclick: () => emit('row-dblclick', row) }, columns.map(column => h('td', { class: 'p-3 align-middle', style: { textAlign: column.props.align as string } }, cellValue(row, column, index))))) : [h('tr', null, [h('td', { colspan: Math.max(columns.length, 1), class: 'h-28 text-center text-muted-foreground' }, props.emptyText)])]),
+        h('thead', { class: 'border-b bg-muted text-xs' }, [h('tr', null, columns.map(column => h('th', { class: 'h-10 px-3 text-left align-middle font-medium text-muted-foreground', style: { width: column.props.width ? `${column.props.width}px` : undefined, minWidth: column.props.minWidth ? `${column.props.minWidth}px` : undefined, textAlign: column.props.align as string } }, column.slots.header?.({ column: column.props }) || String(column.props.label || ''))))]),
+        h('tbody', { class: 'divide-y' }, props.data.length ? props.data.map((row, index) => h('tr', { class: 'transition-colors hover:bg-muted/35', onClick: () => emit('row-click', row), onDblclick: () => emit('row-dblclick', row) }, columns.map(column => h('td', { class: 'px-3 py-3.5 align-middle', style: { textAlign: column.props.align as string } }, cellValue(row, column, index))))) : [h('tr', null, [h('td', { colspan: Math.max(columns.length, 1), class: 'h-28 text-center text-muted-foreground' }, props.emptyText)])]),
       ]),
       h('div', { class: 'hidden' }, slots.default?.()),
     ])
@@ -414,16 +416,6 @@ function registry(key: InjectionKey<{ register: (item: RegisteredItem) => void; 
   provide(key, { register(item) { const index = items.findIndex(value => value.id === item.id); if (index >= 0) items[index] = item; else items.push(item) }, remove(id) { const index = items.findIndex(value => value.id === id); if (index >= 0) items.splice(index, 1) } })
   return items
 }
-
-const descriptionsKey: InjectionKey<{ register: (item: RegisteredItem) => void; remove: (id: number) => void }> = Symbol('ui-descriptions')
-const UiDescriptionsItem = defineComponent({
-  name: 'UiDescriptionsItem', props: { label: String, span: Number },
-  setup(props, { slots }) { const owner = inject(descriptionsKey); const id = getCurrentInstance()?.uid || Math.random(); owner?.register({ id, props: props as unknown as LooseRecord, slots }); onBeforeUnmount(() => owner?.remove(id)); return () => null },
-})
-const UiDescriptions = defineComponent({
-  name: 'UiDescriptions', props: { title: String, column: { type: Number, default: 3 }, border: Boolean, direction: String, size: String },
-  setup(props, { slots, attrs }) { const items = registry(descriptionsKey); return () => h('div', { ...attrs, class: cn('space-y-3', attrs.class as string) }, [props.title ? h('h3', { class: 'font-medium' }, props.title) : null, h('dl', { class: 'grid overflow-hidden rounded-md border', style: { gridTemplateColumns: `repeat(${Math.max(1, props.column)}, minmax(0, 1fr))` } }, items.flatMap(item => [h('dt', { class: 'bg-muted/40 px-3 py-2 text-sm text-muted-foreground' }, String(item.props.label || '')), h('dd', { class: 'px-3 py-2 text-sm' }, item.slots.default?.())])), h('div', { class: 'hidden' }, slots.default?.())]) },
-})
 
 const tabsKey: InjectionKey<{ register: (item: RegisteredItem) => void; remove: (id: number) => void }> = Symbol('ui-tabs')
 const UiTabPane = defineComponent({
@@ -549,16 +541,12 @@ const UiSteps = defineComponent({
 })
 
 const UiTag = defineComponent({ name: 'UiTag', props: { type: String, effect: String, size: String, closable: Boolean }, emits: ['close'], setup(props, { slots, emit, attrs }) { return () => h(Badge, { ...attrs, variant: props.type === 'danger' ? 'destructive' : props.type === 'success' ? 'default' : 'secondary', class: cn(props.type === 'warning' && 'bg-amber-500/15 text-amber-400', props.type === 'info' && 'bg-blue-500/15 text-blue-400', attrs.class as string) }, { default: () => [slots.default?.(), props.closable ? h('button', { class: 'ml-1', onClick: () => emit('close') }, '×') : null] }) } })
-const UiAlert = defineComponent({ name: 'UiAlert', props: { title: String, description: String, type: String, closable: Boolean, showIcon: Boolean }, setup(props, { slots, attrs }) { return () => h('div', { ...attrs, role: 'alert', class: cn('rounded-lg border p-3 text-sm', props.type === 'error' && 'border-red-500/40 bg-red-500/10 text-red-200', props.type === 'warning' && 'border-amber-500/40 bg-amber-500/10 text-amber-100', props.type === 'success' && 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100', props.type === 'info' && 'border-blue-500/40 bg-blue-500/10 text-blue-100', attrs.class as string) }, [props.title ? h('div', { class: 'font-medium' }, props.title) : null, h('div', { class: props.title ? 'mt-1 text-current/80' : '' }, slots.default?.() || props.description)]) } })
+const UiAlert = defineComponent({ name: 'UiAlert', props: { title: String, description: String, type: String, closable: Boolean, showIcon: Boolean }, setup(props, { slots, attrs }) { return () => h('div', { ...attrs, role: 'alert', class: cn('rounded-lg border p-3 text-sm', props.type === 'error' && 'border-red-500/40 bg-red-500/10 text-red-200', props.type === 'warning' && 'border-amber-500/40 bg-amber-500/10 text-amber-100', props.type === 'success' && 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100', props.type === 'info' && 'border-blue-500/40 bg-blue-500/10 text-blue-100', attrs.class as string) }, [props.title || slots.title ? h('div', { class: 'mb-1 font-medium' }, slots.title?.() || props.title) : null, h('div', { class: props.title ? 'mt-1 text-current/80' : '' }, slots.default?.() || props.description)]) } })
 const UiText = defineComponent({ name: 'UiText', props: { type: String, size: String, truncated: Boolean, tag: { type: String, default: 'span' } }, setup(props, { slots, attrs }) { return () => h(props.tag, { ...attrs, class: cn(props.type === 'danger' && 'text-destructive', props.type === 'success' && 'text-emerald-400', props.type === 'warning' && 'text-amber-400', props.type === 'info' && 'text-blue-400', props.truncated && 'truncate', attrs.class as string) }, slots.default?.()) } })
 const UiLink = defineComponent({ name: 'UiLink', props: { href: String, target: String, type: String, underline: { type: Boolean, default: true }, disabled: Boolean }, setup(props, { slots, attrs }) { return () => h('a', { ...attrs, href: props.disabled ? undefined : props.href, target: props.target, class: cn('text-primary underline-offset-4 hover:underline', props.disabled && 'pointer-events-none opacity-50', attrs.class as string) }, slots.default?.()) } })
 const UiEmpty = defineComponent({ name: 'UiEmpty', props: { description: { type: String, default: '暂无数据' }, imageSize: Number }, setup(props, { slots, attrs }) { return () => h('div', { ...attrs, class: cn('grid min-h-32 place-items-center p-6 text-center text-sm text-muted-foreground', attrs.class as string) }, [slots.image?.(), h('p', null, props.description), slots.default?.()]) } })
-const UiDivider = defineComponent({ name: 'UiDivider', props: { direction: String, contentPosition: String }, setup(_, { slots, attrs }) { return () => h('div', { ...attrs, class: cn('my-4 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border', attrs.class as string) }, slots.default?.()) } })
 const UiProgress = defineComponent({ name: 'UiProgress', props: { percentage: { type: Number, default: 0 }, status: String, strokeWidth: Number, textInside: Boolean, showText: { type: Boolean, default: true }, color: String }, setup(props, { attrs }) { return () => h('div', { ...attrs, class: cn('flex items-center gap-3', attrs.class as string) }, [h(Progress, { modelValue: props.percentage, class: 'flex-1' }), props.showText ? h('span', { class: 'w-12 text-right text-xs text-muted-foreground' }, `${Math.round(props.percentage)}%`) : null]) } })
 const UiTooltip = defineComponent({ name: 'UiTooltip', props: { content: String, placement: String, disabled: Boolean }, setup(props, { slots, attrs }) { return () => h('span', { ...attrs, title: props.disabled ? undefined : props.content, class: cn('inline-flex', attrs.class as string) }, slots.default?.()) } })
-const UiScrollbar = defineComponent({ name: 'UiScrollbar', props: { height: [String, Number], maxHeight: [String, Number], always: Boolean }, setup(props, { slots, attrs }) { return () => h('div', { ...attrs, class: cn('overflow-auto', attrs.class as string), style: { height: props.height, maxHeight: props.maxHeight } }, slots.default?.()) } })
-const UiCollapse = defineComponent({ name: 'UiCollapse', setup(_, { slots, attrs }) { return () => h('div', { ...attrs, class: cn('divide-y rounded-md border', attrs.class as string) }, slots.default?.()) } })
-const UiCollapseItem = defineComponent({ name: 'UiCollapseItem', props: { title: String, name: valueProp() }, setup(props, { slots, attrs }) { return () => h('details', { ...attrs, class: attrs.class }, [h('summary', { class: 'cursor-pointer px-4 py-3 text-sm font-medium' }, slots.title?.() || props.title), h('div', { class: 'border-t p-4' }, slots.default?.())]) } })
 
 const UiDatePicker = defineComponent({
   name: 'UiDatePicker',
@@ -566,7 +554,7 @@ const UiDatePicker = defineComponent({
   emits: ['update:modelValue', 'change'],
   setup(props, { emit, attrs }) {
     const updateRange = (index: number, value: string) => { const current = Array.isArray(props.modelValue) ? [...props.modelValue] : ['', '']; current[index] = value; emit('update:modelValue', current); emit('change', current) }
-    return () => props.type?.includes('range') ? h('div', { class: 'grid grid-cols-2 gap-2' }, [0, 1].map(index => h('input', { type: props.type.includes('datetime') ? 'datetime-local' : 'date', value: Array.isArray(props.modelValue) ? props.modelValue[index] : '', placeholder: index ? props.endPlaceholder : props.startPlaceholder, class: 'h-9 rounded-md border border-input bg-background px-3 text-sm', onInput: (event: Event) => updateRange(index, (event.target as HTMLInputElement).value) }))) : h('input', { ...attrs, type: props.type?.includes('datetime') ? 'datetime-local' : 'date', value: props.modelValue as string, disabled: props.disabled, class: cn('h-9 rounded-md border border-input bg-background px-3 text-sm', attrs.class as string), onInput: (event: Event) => { const value = (event.target as HTMLInputElement).value; emit('update:modelValue', value); emit('change', value) } })
+    return () => props.type?.includes('range') ? h('div', { class: 'grid gap-2 sm:grid-cols-2' }, [0, 1].map(index => h('input', { disabled: props.disabled, 'aria-label': index ? props.endPlaceholder : props.startPlaceholder, type: props.type.includes('datetime') ? 'datetime-local' : 'date', value: Array.isArray(props.modelValue) ? props.modelValue[index] : '', placeholder: index ? props.endPlaceholder : props.startPlaceholder, class: 'h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-50', onInput: (event: Event) => updateRange(index, (event.target as HTMLInputElement).value) }))) : h('input', { ...attrs, type: props.type?.includes('datetime') ? 'datetime-local' : 'date', value: props.modelValue as string, disabled: props.disabled, class: cn('h-9 rounded-md border border-input bg-background px-3 text-sm', attrs.class as string), onInput: (event: Event) => { const value = (event.target as HTMLInputElement).value; emit('update:modelValue', value); emit('change', value) } })
   },
 })
 
@@ -726,33 +714,12 @@ const UiUpload = defineComponent({
   },
 })
 
-const dropdownKey: InjectionKey<(command: unknown) => void> = Symbol('ui-dropdown')
-const UiDropdown = defineComponent({ name: 'UiDropdown', props: { trigger: String }, emits: ['command'], setup(_, { slots, emit, attrs }) { const open = ref(false); provide(dropdownKey, (command) => { emit('command', command); open.value = false }); return () => h('div', { ...attrs, class: cn('relative inline-flex', attrs.class as string) }, [h('div', { onClick: () => { open.value = !open.value } }, slots.default?.()), open.value ? h('div', { class: 'absolute right-0 top-full z-50 mt-2 min-w-40 rounded-md border bg-popover p-1 text-popover-foreground shadow-md' }, slots.dropdown?.()) : null]) } })
-const UiDropdownMenu = defineComponent({ name: 'UiDropdownMenu', setup(_, { slots }) { return () => h('div', null, slots.default?.()) } })
-const UiDropdownItem = defineComponent({ name: 'UiDropdownItem', props: { command: valueProp(), divided: Boolean, disabled: Boolean }, setup(props, { slots, attrs }) { const command = inject(dropdownKey); return () => h('button', { ...attrs, type: 'button', disabled: props.disabled, class: cn('flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent', props.divided && 'mt-1 border-t pt-2', attrs.class as string), onClick: () => command?.(props.command) }, slots.default?.()) } })
-
-const UiPagination = defineComponent({ name: 'UiPagination', props: { currentPage: { type: Number, default: 1 }, pageSize: { type: Number, default: 10 }, total: { type: Number, default: 0 }, pageSizes: Array as PropType<number[]>, layout: String }, emits: ['update:currentPage', 'update:pageSize', 'current-change', 'size-change'], setup(props, { emit, attrs }) { const pages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize))); const setPage = (page: number) => { const value = Math.min(pages.value, Math.max(1, page)); emit('update:currentPage', value); emit('current-change', value) }; return () => h('div', { ...attrs, class: cn('flex flex-wrap items-center justify-end gap-2 text-sm', attrs.class as string) }, [props.pageSizes ? h('select', { class: 'h-8 rounded-md border bg-background px-2', value: props.pageSize, onChange: (event: Event) => { const value = Number((event.target as HTMLSelectElement).value); emit('update:pageSize', value); emit('size-change', value) } }, props.pageSizes.map(size => h('option', { value: size }, `${size} 条/页`))) : null, h('span', { class: 'text-muted-foreground' }, `共 ${props.total} 条`), h(Button, { size: 'sm', variant: 'outline', disabled: props.currentPage <= 1, onClick: () => setPage(props.currentPage - 1) }, () => '上一页'), h('span', null, `${props.currentPage} / ${pages.value}`), h(Button, { size: 'sm', variant: 'outline', disabled: props.currentPage >= pages.value, onClick: () => setPage(props.currentPage + 1) }, () => '下一页')]) } })
-
-const UiTree = defineComponent({ name: 'UiTree', props: { data: { type: Array as PropType<LooseRecord[]>, default: () => [] }, props: { type: Object as PropType<{ label?: string; children?: string }>, default: () => ({ label: 'label', children: 'children' }) }, nodeKey: String, defaultExpandAll: Boolean, highlightCurrent: Boolean, expandOnClickNode: Boolean }, emits: ['node-click'], setup(props, { slots, emit, attrs }) { const renderNode = (node: LooseRecord, level = 0): ReturnType<typeof h> => { const childrenKey = props.props.children || 'children'; const labelKey = props.props.label || 'label'; const children = (node[childrenKey] as LooseRecord[]) || []; return h('li', null, [h('button', { type: 'button', class: 'flex w-full items-center rounded px-2 py-1.5 text-left text-sm hover:bg-accent', style: { paddingLeft: `${level * 14 + 8}px` }, onClick: () => emit('node-click', node) }, slots.default?.({ node: { label: node[labelKey], data: node }, data: node }) || String(node[labelKey] || '')), children.length ? h('ul', null, children.map(child => renderNode(child, level + 1))) : null]) }; return () => h('ul', { ...attrs, class: cn('py-1', attrs.class as string) }, props.data.map(node => renderNode(node))) } })
-
-const simpleContainers: Record<string, Component> = {
-  UiContainer: defineComponent({ setup(_, { slots, attrs }) { return () => h('div', attrs, slots.default?.()) } }),
-  UiAside: defineComponent({ setup(_, { slots, attrs }) { return () => h('aside', attrs, slots.default?.()) } }),
-  UiHeader: defineComponent({ setup(_, { slots, attrs }) { return () => h('header', attrs, slots.default?.()) } }),
-  UiMain: defineComponent({ setup(_, { slots, attrs }) { return () => h('main', attrs, slots.default?.()) } }),
-  UiFooter: defineComponent({ setup(_, { slots, attrs }) { return () => h('footer', attrs, slots.default?.()) } }),
-  UiMenu: defineComponent({ setup(_, { slots, attrs }) { return () => h('nav', attrs, slots.default?.()) } }),
-  UiMenuItem: defineComponent({ props: { index: String }, setup(_, { slots, attrs }) { return () => h('div', attrs, slots.default?.()) } }),
-}
-
 const components: Record<string, Component> = {
   UiButton, UiIcon, UiCard, UiDialog, UiInput, UiInputNumber, UiSelect, UiOption, UiOptionGroup,
   UiForm, UiFormItem, UiSwitch, UiRadioGroup, UiRadio, UiRadioButton, UiCheckbox,
-  UiTable, UiTableColumn, UiDescriptions, UiDescriptionsItem, UiTabs, UiTabPane,
-  UiSteps, UiStep, UiTag, UiAlert, UiText, UiLink, UiEmpty, UiDivider, UiProgress,
-  UiTooltip, UiScrollbar, UiCollapse, UiCollapseItem, UiDatePicker,
-  UiUpload, UiDropdown, UiDropdownMenu, UiDropdownItem, UiPagination, UiTree,
-  ...simpleContainers,
+  UiTable, UiTableColumn, UiTabs, UiTabPane,
+  UiSteps, UiStep, UiTag, UiAlert, UiText, UiLink, UiEmpty, UiProgress,
+  UiTooltip, UiDatePicker, UiUpload,
 }
 
 export { UiDialog, UiStep, UiSteps, UiUpload }

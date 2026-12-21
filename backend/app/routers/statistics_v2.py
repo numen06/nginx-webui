@@ -5,6 +5,7 @@
 - 无缓存依赖
 """
 
+from functools import lru_cache
 import logging
 import threading
 import time
@@ -45,7 +46,7 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
     user_agent = parsed.get("http_user_agent", "").lower()
 
     # 1. SQL注入检测
-    sql_patterns = [
+    sql_patterns = (
         "union",
         "select",
         "insert",
@@ -64,7 +65,7 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
         "/*",
         "*/",
         "xp_",
-    ]
+    )
     if any(pattern in path for pattern in sql_patterns):
         attack_types.append("SQL注入")
 
@@ -73,7 +74,7 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
         attack_types.append("路径遍历")
 
     # 3. 敏感文件访问
-    sensitive_files = [
+    sensitive_files = (
         ".env",
         ".git",
         ".svn",
@@ -87,12 +88,12 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
         "credentials",
         ".ssh",
         "id_rsa",
-    ]
+    )
     if any(sens in path for sens in sensitive_files):
         attack_types.append("敏感文件")
 
     # 4. 常见扫描器特征
-    scanner_patterns = [
+    scanner_patterns = (
         "/admin",
         "/phpmyadmin",
         "/wp-admin",
@@ -105,8 +106,8 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
         "/webshell",
         "/backup",
         "/test",
-    ]
-    scanner_user_agents = [
+    )
+    scanner_user_agents = (
         "nmap",
         "masscan",
         "nikto",
@@ -117,14 +118,14 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
         "nessus",
         "openvas",
         "scanner",
-    ]
+    )
     if any(pattern in path for pattern in scanner_patterns):
         attack_types.append("扫描探测")
     if any(agent in user_agent for agent in scanner_user_agents):
         attack_types.append("扫描工具")
 
     # 5. 恶意User-Agent
-    bad_bots = ["masscan", "zgrab", "python-requests", "go-http-client"]
+    bad_bots = ("masscan", "zgrab", "python-requests", "go-http-client")
     if any(bot in user_agent for bot in bad_bots) and status in [400, 403, 404]:
         attack_types.append("恶意爬虫")
 
@@ -148,25 +149,36 @@ def _detect_attack_types(parsed: Dict) -> list[str]:
 
 
 # ==================== 日志解析 ====================
+# 正则表达式解析
+_ACCESS_PATTERN = re.compile(
+    r"^(\S+)\s+-\s+-\s+\[([^\]]+)\]\s+"  # IP, date
+    r'"(\S+)\s+(\S+)\s+([^"]+)"\s+'  # method, path, protocol
+    r"(\d+)\s+(\d+)\s+"  # status, size
+    r'"([^"]*)"\s+"([^"]*)"'  # referer, user-agent
+)
+
+
+@lru_cache(maxsize=512)
+def _parse_timestamp(date: str) -> datetime:
+    return datetime.strptime(date, "%d/%b/%Y:%H:%M:%S")
+
+
+@lru_cache(maxsize=512)
+def _five_minute_bucket(timestamp: datetime) -> datetime:
+    return timestamp.replace(minute=timestamp.minute // 5 * 5, second=0, microsecond=0)
+
+
 def parse_nginx_access_log(line: str) -> Optional[Dict]:
     """
     解析 Nginx 访问日志行（简化版，使用正则表达式）
 
     标准格式: IP - - [date] "method path protocol" status size "referer" "user-agent"
     """
-    if not line or not line.strip():
+    if not line:
         return None
 
     try:
-        # 正则表达式解析
-        pattern = (
-            r"^(\S+)\s+-\s+-\s+\[([^\]]+)\]\s+"  # IP, date
-            r'"(\S+)\s+(\S+)\s+([^"]+)"\s+'  # method, path, protocol
-            r"(\d+)\s+(\d+)\s+"  # status, size
-            r'"([^"]*)"\s+"([^"]*)"'  # referer, user-agent
-        )
-
-        match = re.match(pattern, line.strip())
+        match = _ACCESS_PATTERN.match(line.strip())
         if not match:
             return None
 
@@ -179,9 +191,9 @@ def parse_nginx_access_log(line: str) -> Optional[Dict]:
         try:
             # 格式: 02/Dec/2025:21:30:45 +0800
             date_part = date_str.split()[0] if date_str else ""
-            if date_part:
-                log_time = datetime.strptime(date_part, "%d/%b/%Y:%H:%M:%S")
-        except:
+            if 0 < len(date_part) <= 20:
+                log_time = _parse_timestamp(date_part)
+        except (ValueError, IndexError):
             pass
 
         return {
@@ -236,6 +248,10 @@ class AnalysisStateManager:
                     "last_analyzed_lines": 0,
                 }
             )
+
+    def set_watcher_enabled(self, enabled: bool):
+        with self._lock:
+            self._state["watcher_enabled"] = enabled
 
     def start_task(self, trigger: str):
         """开始任务"""
@@ -370,8 +386,7 @@ def analyze_logs_simple(
             f.seek(offset)
 
             for line in f:
-                line = line.strip()
-                if not line:
+                if not line or line.isspace():
                     continue
 
                 total_lines += 1
@@ -389,22 +404,21 @@ def analyze_logs_simple(
                 in_range_lines += 1
 
                 # 对齐到5分钟时间桶
-                minute = (log_time.minute // 5) * 5
-                time_bucket = log_time.replace(minute=minute, second=0, microsecond=0)
-                bucket_key = time_bucket.strftime("%Y-%m-%d %H:%M")
+                time_bucket = _five_minute_bucket(log_time)
 
                 # 初始化bucket
-                if bucket_key not in bucket_stats:
-                    bucket_stats[bucket_key] = {
+                if time_bucket not in bucket_stats:
+                    bucket_stats[time_bucket] = {
                         "time_bucket": time_bucket,
                         "ip_stats": Counter(),
                         "status_stats": Counter(),
                         "method_stats": Counter(),
                         "path_stats": Counter(),
+                        "attack_count": 0,
                         "attacks": [],
                     }
 
-                bucket = bucket_stats[bucket_key]
+                bucket = bucket_stats[time_bucket]
 
                 # 累加统计
                 bucket["ip_stats"][parsed.get("remote_addr", "unknown")] += 1
@@ -415,6 +429,9 @@ def analyze_logs_simple(
                 # 检测攻击
                 attack_types = _detect_attack_types(parsed)
                 if attack_types:
+                    bucket["attack_count"] += 1
+                # 只持有实际写入数据库的前 50 条样本，其余仅累计总数。
+                if attack_types and len(bucket["attacks"]) < 50:
                     bucket["attacks"].append(
                         {
                             "time": log_time.isoformat(),
@@ -451,7 +468,7 @@ def analyze_logs_simple(
 
         # 4.5. 分析错误日志
         error_log_count = 0
-        if error_log_path.exists():
+        if bucket_stats and error_log_path.exists():
             try:
                 with open(error_log_path, "r", encoding="utf-8", errors="ignore") as ef:
                     for line in ef:
@@ -487,7 +504,7 @@ def analyze_logs_simple(
             error_log_per_bucket,
         )
 
-        for bucket_key, bucket in bucket_stats.items():
+        for bucket in bucket_stats.values():
             # 构造数据
             total_requests = sum(bucket["status_stats"].values())
             success_requests = sum(
@@ -496,7 +513,7 @@ def analyze_logs_simple(
                 if 200 <= int(status) < 300
             )
             error_requests = total_requests - success_requests
-            attack_count = len(bucket["attacks"])
+            attack_count = bucket["attack_count"]
 
             data = {
                 "summary": {
@@ -516,7 +533,7 @@ def analyze_logs_simple(
                     {"path": path, "count": count}
                     for path, count in bucket["path_stats"].most_common(10)
                 ],
-                "attacks": bucket["attacks"][:50],
+                "attacks": bucket["attacks"],
             }
 
             # 保存到数据库

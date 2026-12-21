@@ -79,7 +79,7 @@ docker-compose.yml
 
 # 脚本（不需要在镜像中）
 scripts/
-!scripts/build-default-nginx.sh
+!scripts/build-default-engines.py
 
 # 后端测试和开发文件
 backend/*.pyc
@@ -103,3 +103,10 @@ backend/.coverage
 .pytest_cache/
 .coverage
 htmlcov/
+
+.codegraph/
+backend/tests/
+frontend/e2e/
+frontend/test-results/
+frontend/playwright-report/
+!scripts/install-build-tools.sh

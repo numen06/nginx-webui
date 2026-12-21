@@ -577,7 +577,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
     <div v-if="!focusMode" class="page-heading shrink-0 gap-4">
       <div>
         <h2 class="page-title">配置管理</h2>
-        <p class="page-description">编辑工作副本、校验配置并安全同步到运行中的 Nginx。</p>
+        <p class="page-description">编辑并校验工作副本，重载后配置生效。</p>
       </div>
       <div class="toolbar">
         <Button variant="outline" :disabled="loading" @click="loadConfig">
@@ -602,8 +602,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
     </div>
 
     <Card v-if="!focusMode" class="shrink-0 gap-0 py-0">
-      <CardContent class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 p-2">
-        <div class="flex min-w-0 flex-1 items-center gap-2 text-xs">
+      <CardContent class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+        <div class="flex min-w-0 basis-full items-center gap-2 text-xs sm:flex-1">
           <Server class="size-4 shrink-0 text-primary" />
           <Badge :variant="configInfo.pending_changes ? 'secondary' : 'default'">
             {{ configInfo.pending_changes ? '待应用' : '已同步' }}
@@ -631,19 +631,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
     </Card>
 
     <Card class="overflow-hidden gap-0 py-0 lg:min-h-0 lg:flex-1">
-      <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/10 p-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-2 border-b bg-muted/40 p-3">
         <Button size="sm" @click="handleNewSite"><Plus class="size-4" />新建站点</Button>
         <Button size="sm" variant="outline" @click="handleNewFile"><FileCode2 class="size-4" />新建文件</Button>
-        <Button size="sm" variant="outline" @click="handleNewDir"><FolderPlus class="size-4" /><span class="hidden sm:inline">新建目录</span></Button>
-        <Button size="sm" variant="outline" :disabled="!currentFilePath || currentFilePath === 'nginx.conf'" @click="handleRename"><Pencil class="size-4" /><span class="hidden sm:inline">重命名</span></Button>
-        <Button size="sm" variant="destructive" :disabled="!currentFilePath || currentFilePath === 'nginx.conf'" @click="handleDelete"><Trash2 class="size-4" /><span class="hidden sm:inline">删除</span></Button>
+        <Button size="sm" variant="outline" @click="handleNewDir" aria-label="新建目录"><FolderPlus class="size-4" /><span class="hidden sm:inline">新建目录</span></Button>
+        <Button size="sm" variant="outline" :disabled="!currentFilePath || currentFilePath === 'nginx.conf'" @click="handleRename" aria-label="重命名"><Pencil class="size-4" /><span class="hidden sm:inline">重命名</span></Button>
+        <Button size="sm" variant="destructive" :disabled="!currentFilePath || currentFilePath === 'nginx.conf'" @click="handleDelete" aria-label="删除"><Trash2 class="size-4" /><span class="hidden sm:inline">删除</span></Button>
         <span class="hidden flex-1 md:block" />
-        <Button v-if="authStore.isAdmin && focusMode" size="sm" variant="secondary" @click="handleTest"><TestTube2 class="size-4" /><span class="hidden lg:inline">测试</span></Button>
+        <Button v-if="authStore.isAdmin && focusMode" size="sm" variant="secondary" @click="handleTest" aria-label="测试"><TestTube2 class="size-4" /><span class="hidden lg:inline">测试</span></Button>
         <div v-if="focusMode" class="config-save-actions flex items-center gap-1 rounded-lg border bg-muted/20 p-1">
           <Button size="sm" :disabled="!currentFilePath || saving" @click="handleSave"><Save class="size-4" />{{ saving ? '保存中' : '保存' }}</Button>
           <Button v-if="authStore.isAdmin" size="sm" variant="outline" :disabled="applying" @click="handleApply"><Upload class="size-4" />{{ applying ? '覆盖中' : '强制覆盖' }}</Button>
         </div>
-        <Button v-if="authStore.isAdmin && focusMode" size="sm" variant="outline" @click="handleReload"><RefreshCw class="size-4" /><span class="hidden xl:inline">重新装载</span></Button>
+        <Button v-if="authStore.isAdmin && focusMode" size="sm" variant="outline" @click="handleReload" aria-label="重新装载"><RefreshCw class="size-4" /><span class="hidden xl:inline">重新装载</span></Button>
         <Button size="sm" variant="outline" @click="handleSplitLegacy"><Scissors class="size-4" />拆分老配置</Button>
         <Button size="icon-sm" variant="ghost" title="合并预览" aria-label="合并预览" @click="handleMergedPreview"><Eye class="size-4" /></Button>
         <Button
@@ -682,7 +682,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
             </div>
 
             <TabsContent value="sites" class="m-0 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
-              <ScrollArea class="h-[420px] lg:h-full">
+              <ScrollArea class="h-48 lg:h-full">
                 <div class="space-y-1 p-2">
                   <button
                     v-for="site in filteredSites"
@@ -702,7 +702,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
             </TabsContent>
 
             <TabsContent value="files" class="m-0 lg:min-h-0 lg:flex-1 lg:overflow-hidden">
-              <ScrollArea class="h-[420px] lg:h-full">
+              <ScrollArea class="h-48 lg:h-full">
                 <div class="space-y-0.5 p-2">
                   <button
                     v-for="entry in filteredEntries"
@@ -724,7 +724,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
           </Tabs>
         </aside>
 
-        <main class="flex min-w-0 flex-col p-3 lg:min-h-0 lg:overflow-hidden">
+        <section class="flex min-w-0 flex-col p-3 lg:min-h-0 lg:overflow-hidden">
           <div class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="flex min-w-0 items-center gap-2">
@@ -743,7 +743,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
           <div v-else class="grid min-h-[480px] flex-1 place-items-center rounded-md border border-dashed text-sm text-muted-foreground lg:min-h-0">
             <div class="text-center"><FileCode2 class="mx-auto mb-2 size-7 opacity-40" />请选择一个配置文件</div>
           </div>
-        </main>
+        </section>
       </div>
       <div v-if="!focusMode" class="flex shrink-0 items-start gap-3 border-t bg-primary/5 px-4 py-2 text-xs text-muted-foreground">
         <Server class="mt-0.5 size-4 shrink-0 text-primary" />
@@ -754,7 +754,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleSaveShortcut))
     <Dialog v-model:open="previewVisible">
       <DialogContent class="max-h-[88vh] max-w-5xl overflow-hidden">
         <DialogHeader><DialogTitle>合并配置预览</DialogTitle><DialogDescription>工作副本展开 include 后的完整配置，仅供检查。</DialogDescription></DialogHeader>
-        <pre class="max-h-[68vh] overflow-auto rounded-md border bg-[#0b0f14] p-4 font-mono text-xs leading-5 text-slate-200">{{ previewContent || '暂无预览内容' }}</pre>
+        <pre class="max-h-[68vh] overflow-auto rounded-md border bg-background p-4 font-mono text-xs leading-5 text-slate-200">{{ previewContent || '暂无预览内容' }}</pre>
         <DialogFooter><Button @click="previewVisible = false">关闭</Button></DialogFooter>
       </DialogContent>
     </Dialog>

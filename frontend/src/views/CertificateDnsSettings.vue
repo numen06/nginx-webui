@@ -1,46 +1,42 @@
 <template>
   <div class="page-shell">
-    <ui-card v-loading="loading">
-      <template #header>
-        <div class="card-header">
-          <div>
-            <span>证书 DNS 配置</span>
-            <p class="card-subtitle">使用阿里云 DNS API 自动完成 Let's Encrypt 的 TXT 验证与续期。</p>
-          </div>
+    <PageHeading title="证书 DNS 配置" description="使用阿里云 DNS 自动完成 Let's Encrypt 的 TXT 验证与续期。">
+      <Button v-if="configured" as-child variant="outline"><RouterLink to="/aliyun-dns-records">管理解析记录<ArrowUpRight /></RouterLink></Button>
+    </PageHeading>
+    <div class="grid items-start gap-5 xl:grid-cols-[2fr_1fr]">
+      <form v-loading="loading" class="grid gap-5 rounded-xl border bg-card p-5 sm:p-6" @submit.prevent="save">
+        <h3 class="flex items-center gap-2 text-base font-semibold"><KeyRound class="size-4 text-primary" />阿里云访问凭据</h3>
+        <label>DNS 主域名<Input v-model="form.zone" class="mt-2" placeholder="example.com" /></label>
+        <label>AccessKey ID<Input v-model="form.access_key_id" class="mt-2" autocomplete="off" placeholder="RAM 用户的 AccessKey ID" /></label>
+        <div class="space-y-2">
+          <label for="dns-secret">AccessKey Secret</label>
+          <PasswordInput id="dns-secret" v-model="form.access_key_secret" autocomplete="new-password"
+            :placeholder="configured ? '已保存，留空保持不变' : 'RAM 用户的 AccessKey Secret'" />
         </div>
-      </template>
-
-      <ui-form label-width="140px" class="max-w-2xl">
-        <ui-form-item label="DNS 主域名">
-          <ui-input v-model="form.zone" placeholder="例如 51jbm.cn" />
-        </ui-form-item>
-        <ui-form-item label="AccessKey ID">
-          <ui-input v-model="form.access_key_id" autocomplete="off" placeholder="RAM 用户的 AccessKey ID" />
-        </ui-form-item>
-        <ui-form-item label="AccessKey Secret">
-          <ui-input
-            v-model="form.access_key_secret"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="configured ? '已保存，留空保持不变' : 'RAM 用户的 AccessKey Secret'"
-          />
-        </ui-form-item>
-      </ui-form>
-
-      <div class="flex flex-wrap gap-3">
-        <ui-button type="primary" :loading="saving" @click="save">保存配置</ui-button>
-        <ui-button :loading="testing" :disabled="!configured" @click="test">测试 DNS 读写权限</ui-button>
-      </div>
-
-      <ui-alert type="info" show-icon class="mt-5">
-        凭据只保存在服务器的数据目录，接口不会回传 Secret。建议使用仅能管理目标域名 DNS 记录的 RAM 用户，并授予查询、添加和删除解析记录的权限。保存后，在证书管理页选择“阿里云 DNS 自动验证”重新签发；原先上传的证书不会自动接管。
-      </ui-alert>
-    </ui-card>
+        <div class="toolbar border-t pt-5">
+          <Button type="submit" :disabled="loading || saving || testing"><Save />{{ saving ? '保存中…' : '保存配置' }}</Button>
+          <Button type="button" variant="outline" :disabled="!configured || loading || testing || saving" @click="test">
+            {{ testing ? '测试中…' : '测试 DNS 读写权限' }}
+          </Button>
+        </div>
+      </form>
+      <aside class="space-y-4 rounded-xl border bg-card p-5 text-sm leading-6 text-muted-foreground sm:p-6">
+        <h3 class="text-base font-semibold text-foreground">配置说明</h3>
+        <p>建议使用仅能管理目标域名的 RAM 用户，授予查询、添加和删除解析记录的权限。</p>
+        <p>凭据保存在服务器的数据目录，接口不会回传 Secret。</p>
+        <p>已上传的证书需要在证书管理页选择“阿里云 DNS 自动验证”重新签发，才能启用自动续期。</p>
+        <RouterLink class="inline-flex items-center gap-1 text-primary hover:underline" to="/certificates">前往证书管理 <ArrowUpRight class="size-4" /></RouterLink>
+      </aside>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import PageHeading from '@/components/app/PageHeading.vue'
+import PasswordInput from '@/components/app/PasswordInput.vue'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { ArrowUpRight, KeyRound, Save } from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
 import { certificatesApi } from '@/api/certificates'
 import { ElMessage } from '@/lib/feedback'

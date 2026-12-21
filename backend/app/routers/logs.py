@@ -103,6 +103,29 @@ def filter_logs(
     return filtered
 
 
+def _read_tail(path: Path, max_lines: int = 2000) -> list[str]:
+    """Read the last complete records in blocks, with a byte cap for oversized lines."""
+    chunks = []
+    with path.open("rb") as stream:
+        position = stream.seek(0, os.SEEK_END)
+        remaining = min(position, 8 * 1024 * 1024)
+        newlines = 0
+        while remaining and newlines <= max_lines:
+            size = min(65536, remaining)
+            position -= size
+            remaining -= size
+            stream.seek(position)
+            chunk = stream.read(size)
+            chunks.append(chunk)
+            newlines += chunk.count(b"\n")
+    data = b"".join(reversed(chunks))
+    if position:
+        # 块开头可能是半行，或截断在 UTF-8 字符中。
+        data = data.partition(b"\n")[2]
+    return [line.rstrip(b"\r").decode("utf-8", errors="ignore")
+            for line in data.rstrip(b"\n").rsplit(b"\n", max_lines)[-max_lines:] if line]
+
+
 def read_log_file(
     log_path: str,
     lines: int = 100,
@@ -142,87 +165,7 @@ def read_log_file(
         }
 
     try:
-        # 为了避免超大日志文件一次性读入内存，这里只读取文件末尾的最多 max_lines_cap 行，
-        # 实现“分片加载”的效果。对于常规使用（查看最近日志）来说已经足够。
-        max_lines_cap = 2000  # 安全上限，可根据需要调整
-
-        # 读取日志尾部内容（最多 max_lines_cap 行）
-        def _read_tail(path: Path, max_lines: int) -> list[str]:
-            if not path.exists():
-                return []
-            try:
-                with open(path, "rb") as f:
-                    f.seek(0, 2)
-                    file_size = f.tell()
-
-                    # 小文件直接读完
-                    if file_size < 1024 * 1024:  # < 1MB
-                        with open(path, "r", encoding="utf-8", errors="ignore") as f2:
-                            return [line.rstrip("\n") for line in f2.readlines()]
-
-                    lines_buf: list[str] = []
-                    buffer_size = min(8192, file_size)
-                    position = file_size
-                    buffer = b""
-
-                    while len(lines_buf) < max_lines and position > 0:
-                        read_size = min(buffer_size, position)
-                        position -= read_size
-                        f.seek(position)
-                        chunk = f.read(read_size)
-                        buffer = chunk + buffer
-
-                        # 从右到左处理所有完整的行（以 \n 结尾的行）
-                        while len(lines_buf) < max_lines:
-                            # 找到最后一个换行符的位置
-                            last_newline = buffer.rfind(b"\n")
-                            if last_newline == -1:
-                                # 没有换行符，说明这一块还没有读完，继续读取
-                                break
-                            
-                            # 提取最后一个换行符之后的内容作为一行
-                            line_bytes = buffer[last_newline + 1:]
-                            buffer = buffer[:last_newline]
-                            
-                            if line_bytes:
-                                try:
-                                    line = line_bytes.decode("utf-8", errors="ignore").rstrip("\n\r")
-                                    if line:  # 只添加非空行
-                                        lines_buf.insert(0, line)
-                                except Exception:
-                                    pass
-
-                        if position == 0:
-                            # 文件开头剩余的内容（可能没有换行符）
-                            if buffer:
-                                try:
-                                    line = buffer.decode("utf-8", errors="ignore").rstrip("\n\r")
-                                    if line:  # 只添加非空行
-                                        lines_buf.insert(0, line)
-                                except Exception:
-                                    pass
-                            break
-
-                    # 如果读取的行数超过限制，只返回最后 max_lines 行
-                    return (
-                        lines_buf[-max_lines:]
-                        if len(lines_buf) > max_lines
-                        else lines_buf
-                    )
-            except Exception:
-                # 回退到简单读取（仍然限制最大行数，避免一次性读入超大文件）
-                try:
-                    from collections import deque as _deque
-
-                    tail = _deque(maxlen=max_lines)
-                    with open(path, "r", encoding="utf-8", errors="ignore") as f2:
-                        for line in f2:
-                            tail.append(line.rstrip("\n"))
-                    return list(tail)
-                except Exception:
-                    return []
-
-        all_lines = _read_tail(log_file, max_lines_cap)
+        all_lines = _read_tail(log_file)
 
         # total_lines 以当前截取的行数为准（即最近 max_lines_cap 行）
         # 对于非常大的日志文件，早期的旧日志不会被包含在分页结果中
@@ -306,7 +249,7 @@ def _get_nginx_version_info() -> dict:
 
 
 @router.get("/access", summary="查看访问日志")
-async def get_access_log(
+def get_access_log(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(100, ge=1, le=50000, description="每页行数"),
     keyword: Optional[str] = Query(None, description="关键词搜索"),
@@ -457,7 +400,7 @@ async def get_access_log(
 
 
 @router.get("/error", summary="查看错误日志")
-async def get_error_log(
+def get_error_log(
     page: int = Query(1, ge=1, description="页码"),
     page_size: int = Query(100, ge=1, le=50000, description="每页行数"),
     keyword: Optional[str] = Query(None, description="关键词搜索"),

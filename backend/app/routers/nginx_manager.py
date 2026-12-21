@@ -5,6 +5,7 @@ Nginx 多版本管理路由
 import os
 import platform
 import tarfile
+import tempfile
 import shutil
 import subprocess
 import signal
@@ -42,7 +43,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, require_admin, User
-from app.utils.nginx_source import hide_server_signature
+from app.utils.nginx_source import configure_command, hide_server_signature
 from app.config import get_config
 from app.database import get_db
 from app.utils.audit import create_audit_log, get_client_ip
@@ -896,31 +897,12 @@ def _compile_nginx_from_source(
     install_path = _get_install_path(
         version
     )  # 最终对外暴露的安装目录：<versions_root>/<version>
-    build_dir = build_root / version  # 源码解压与编译目录：<build_root>/<version>
-    tmp_install_path = build_root / f"{version}_install_tmp"  # 编译安装使用的临时目录
 
-    # 如果目标版本已经存在，先备份并清理（允许重新编译）
-    if install_path.exists() and any(install_path.iterdir()):
-        _log(f"检测到版本 {version} 已存在，将覆盖现有版本...")
-        try:
-            # 创建备份目录
-            backup_path = install_path.parent / f"{version}_backup_{int(time.time())}"
-            if backup_path.exists():
-                shutil.rmtree(backup_path, ignore_errors=True)
-            shutil.move(str(install_path), str(backup_path))
-            _log(f"已将现有版本备份到: {backup_path}")
-        except Exception as e:
-            _log(f"备份现有版本失败: {e}，尝试直接删除...")
-            shutil.rmtree(install_path, ignore_errors=True)
-
-    # 清理并创建构建目录
-    if build_dir.exists():
-        shutil.rmtree(build_dir, ignore_errors=True)
-    build_dir.mkdir(parents=True, exist_ok=True)
-
-    # 确保临时安装目录干净
-    if tmp_install_path.exists():
-        shutil.rmtree(tmp_install_path, ignore_errors=True)
+    # 只清理本次创建的目录，保留源码包和历史构建日志。
+    workspace = tempfile.TemporaryDirectory(dir=build_root, prefix=".compile-")
+    build_dir = Path(workspace.name) / "src"
+    staging = tempfile.TemporaryDirectory(dir=install_path.parent, prefix=".install-")
+    tmp_install_path = Path(staging.name) / "install"
 
     try:
         _log(f"使用源码包: {source_tar}")
@@ -929,6 +911,7 @@ def _compile_nginx_from_source(
         if not source_tar.exists():
             raise RuntimeError(f"源码包不存在: {source_tar}")
 
+        build_dir.mkdir()
         _log("正在解压源码包...")
         with tarfile.open(source_tar, "r:gz") as tar:
             tar.extractall(build_dir, filter="data")
@@ -945,48 +928,16 @@ def _compile_nginx_from_source(
 
         _log(f"临时安装路径: {tmp_install_path}")
 
-        # 默认的configure参数
-        default_configure_args = [
-            # HTTP核心模块
-            "--with-http_ssl_module",  # SSL/TLS支持
-            "--with-http_realip_module",  # 真实IP模块
-            "--with-http_addition_module",  # 响应添加模块
-            "--with-http_sub_module",  # 响应替换模块
-            "--with-http_dav_module",  # WebDAV支持
-            "--with-http_flv_module",  # FLV流媒体支持
-            "--with-http_mp4_module",  # MP4流媒体支持
-            "--with-http_gunzip_module",  # Gunzip支持
-            "--with-http_gzip_static_module",  # Gzip静态支持
-            "--with-http_auth_request_module",  # 认证请求模块
-            "--with-http_random_index_module",  # 随机索引模块
-            "--with-http_secure_link_module",  # 安全链接模块
-            "--with-http_degradation_module",  # 降级模块
-            "--with-http_slice_module",  # 切片模块
-            "--with-http_stub_status_module",  # 状态模块
-            "--with-http_v2_module",  # HTTP/2支持
-            # Stream模块（TCP/UDP代理）
-            "--with-stream",
-            "--with-stream_ssl_module",  # Stream SSL支持
-            "--with-stream_realip_module",  # Stream真实IP模块
-            "--with-stream_ssl_preread_module",  # Stream SSL预读模块
-        ]
+        installer = Path("/usr/local/bin/install-build-tools")
+        if installer.is_file() and not (shutil.which("gcc") and shutil.which("make")):
+            _log("首次在线编译正在安装编译工具，需要访问软件仓库...")
+            result = subprocess.run([str(installer)], capture_output=True, text=True)
+            _log(result.stdout)
+            if result.returncode:
+                _log(result.stderr)
+                raise RuntimeError("编译工具安装失败，请检查软件源或使用 full 镜像")
 
-        # 合并默认参数和用户自定义参数
-        # --prefix 必须由后台决定，用户不能覆盖
-        configure_cmd = [
-            "./configure", f"--prefix={tmp_install_path}",
-            "--sbin-path=sbin/nginx", "--conf-path=conf/nginx.conf", "--pid-path=logs/nginx.pid",
-        ]
-
-        # 添加默认参数
-        configure_cmd.extend(default_configure_args)
-
-        # 添加用户自定义参数（排除--prefix，因为由后台决定）
-        if custom_configure_args:
-            for arg in custom_configure_args:
-                arg = arg.strip()
-                if arg and not arg.startswith(("--prefix", "--sbin-path", "--conf-path", "--pid-path")):
-                    configure_cmd.append(arg)
+        configure_cmd = configure_command(tmp_install_path, custom_configure_args)
 
         _log(f"执行配置命令: {' '.join(configure_cmd)}")
         _log("=" * 80)
@@ -1005,7 +956,7 @@ def _compile_nginx_from_source(
         _log("=" * 80)
 
         # make
-        make_cmd = ["make", "-j", str(os.cpu_count() or 1)]
+        make_cmd = ["make", "-j", str(min(os.cpu_count() or 1, 4))]
         _log(f"执行编译命令: {' '.join(make_cmd)}")
         _log("=" * 80)
         # make命令输出较多，实时输出
@@ -1052,22 +1003,23 @@ def _compile_nginx_from_source(
         if not executable.exists():
             raise RuntimeError(f"安装完成但未找到可执行文件: {executable}")
 
-        # 将临时安装目录整体移动到最终 versions_root 下
-        if install_path.exists():
-            shutil.rmtree(install_path, ignore_errors=True)
+        # 完成编译、配置后才替换已有版本。安装失败时恢复原目录。
+        _update_nginx_config_for_version(tmp_install_path, version)
+        _write_version_metadata(tmp_install_path, version)
+        if _find_pid_for_version(install_path) is not None:
+            raise RuntimeError("目标版本已启动，取消替换")
         install_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(tmp_install_path), str(install_path))
-        logs.append(f"已将临时安装目录移动到正式路径: {install_path}")
-
-        # 使用最终路径重新计算可执行文件路径，便于日志与后续校验
-        executable = _get_nginx_executable(install_path)
-
-        # 修改编译后的nginx.conf，使其使用版本目录下的配置目录和静态文件目录
-        _update_nginx_config_for_version(install_path, version)
-        _log("已更新nginx.conf以使用版本目录下的配置目录和静态文件目录")
-
-        # 记录真实版本号，供后续展示与 last 目录识别
-        _write_version_metadata(install_path, version)
+        backup_path = None
+        if install_path.exists():
+            backup_path = install_path.with_name(f"{version}_backup_{time.time_ns()}")
+            install_path.rename(backup_path)
+            _log(f"已将现有版本备份到: {backup_path}")
+        try:
+            tmp_install_path.rename(install_path)
+        except OSError:
+            if backup_path is not None:
+                backup_path.rename(install_path)
+            raise
         _log("编译安装完成！")
 
         full_log = "\n".join(logs)
@@ -1091,6 +1043,9 @@ def _compile_nginx_from_source(
             version=version,
             build_log_path=str(log_path),
         )
+    finally:
+        staging.cleanup()
+        workspace.cleanup()
 
 
 def _get_version_status(directory: str) -> NginxVersionInfo:
@@ -2158,7 +2113,7 @@ async def compile_nginx_version(
                 try:
                     # 等待日志或编译完成
                     try:
-                        log_message = log_queue.get(timeout=0.5)
+                        log_message = await asyncio.to_thread(log_queue.get, True, 0.5)
                         # 转义特殊字符，发送SSE格式
                         escaped_msg = (
                             log_message.replace("\n", "\\n")

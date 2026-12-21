@@ -62,3 +62,7 @@ data/
 
 
 /backend/static
+
+# BuildKit / APP2docker offline RPM packages
+/build-resources/*
+!/build-resources/.gitkeep

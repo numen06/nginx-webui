@@ -1,8 +1,9 @@
 <template>
-  <div class="nginx-manager page-shell">
+  <div class="page-shell">
+    <PageHeading title="引擎管理" description="默认使用 Nginx。镜像内置两种引擎，可直接切换到 Tengine，无需下载。" />
     <div v-if="pinnedVersion" class="pinned-card-wrapper">
       <ui-card
-        class="version-card pinned-card" 
+        class="version-card pinned-card"
         :class="{ 'running-version': pinnedVersion.running }"
         shadow="hover"
       >
@@ -89,7 +90,6 @@
               <ui-button
                 circle
                 size="small"
-                type="purple"
                 class="action-icon-btn"
                 :disabled="buildingVersions.includes(pinnedVersion.directory) || !pinnedVersion.has_source || pinnedVersion.running"
                 @click="compileVersion(pinnedVersion.directory)"
@@ -167,20 +167,20 @@
 
     <ui-card>
       <template #header>
-        <div class="card-header">
-          <span>Nginx / Tengine 引擎管理</span>
-          <div class="button-group">
+        <div class="toolbar justify-between">
+          <span>Nginx / Tengine 版本列表</span>
+          <div class="toolbar">
             <ui-button type="primary" @click="downloadDialogVisible = true">
               <ui-icon><Download /></ui-icon>
-              <span class="btn-label">在线下载源码包</span>
+              在线下载源码包
             </ui-button>
-            <ui-button type="cyan" @click="uploadDialogVisible = true">
+            <ui-button @click="uploadDialogVisible = true">
               <ui-icon><UploadFilled /></ui-icon>
-              <span class="btn-label">上传源码包</span>
+              上传源码包
             </ui-button>
             <ui-button type="info" text @click="loadVersions">
               <ui-icon><RefreshRight /></ui-icon>
-              <span class="btn-label">刷新</span>
+              刷新
             </ui-button>
               <ui-button
                 type="danger"
@@ -188,7 +188,7 @@
                 @click="forceReleaseHttpPort"
               >
               <ui-icon><Lightning /></ui-icon>
-              <span class="btn-label">强制释放Nginx端口</span>
+              强制释放 Nginx 端口
               </ui-button>
           </div>
         </div>
@@ -200,7 +200,7 @@
           :key="row.directory"
         >
           <ui-card
-            class="version-card" 
+            class="version-card"
             :class="{ 'running-version': row.running }"
             shadow="hover"
           >
@@ -285,7 +285,6 @@
                 <ui-button
                   circle
                   size="small"
-                  type="purple"
                   class="action-icon-btn"
                   :disabled="buildingVersions.includes(row.directory) || !row.has_source || row.running"
                   @click="compileVersion(row.directory)"
@@ -397,7 +396,7 @@
               size="small"
             >
               <ui-icon><RefreshRight /></ui-icon>
-              <span class="btn-label">获取最新</span>
+              获取最新
             </ui-button>
           </div>
         </ui-form-item>
@@ -414,7 +413,7 @@
             :rows="2"
             style="width: 100%"
           />
-          <div style="margin-top: 4px; font-size: 12px; color: var(--ui-text-color-secondary)">
+          <div style="margin-top: 4px; font-size: 12px; color: var(--muted-foreground)">
             默认地址: {{ getDefaultUrl() }}
           </div>
           <div v-if="isUrlCheckResultValid(urlCheckResult)" style="margin-top: 8px; font-size: 12px">
@@ -454,7 +453,7 @@
               <span v-else>下载中...</span>
             </template>
           </ui-progress>
-          <div style="margin-top: 8px; font-size: 12px; color: var(--ui-text-color-secondary)">
+          <div style="margin-top: 8px; font-size: 12px; color: var(--muted-foreground)">
             已下载: {{ formatFileSize(downloadProgress.downloaded) }}
             <span v-if="downloadProgress.total">
               / {{ formatFileSize(downloadProgress.total) }}
@@ -466,7 +465,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="downloadDialogVisible = false" :disabled="downloadLoading">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             type="info"
@@ -475,7 +474,7 @@
             @click="checkUrl"
           >
             <ui-icon><Link /></ui-icon>
-            <span class="btn-label">检查地址</span>
+            检查地址
           </ui-button>
           <ui-button
             type="primary"
@@ -484,7 +483,7 @@
             @click="handleDownload"
           >
             <ui-icon><Download /></ui-icon>
-            <span class="btn-label">下载源码包</span>
+            下载源码包
           </ui-button>
         </span>
       </template>
@@ -518,10 +517,10 @@
           >
             <ui-button type="primary">
               <ui-icon><FolderOpened /></ui-icon>
-              <span class="btn-label">选择文件</span>
+              选择文件
             </ui-button>
             <template #tip>
-              <div class="ui-upload__tip">
+              <div class="mt-2 text-xs text-muted-foreground">
                 支持 .tar.gz / .tgz，例如 nginx-1.31.10.tar.gz、tengine-3.2.0-rc6.tar.gz
               </div>
             </template>
@@ -538,7 +537,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="uploadDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             type="primary"
@@ -547,7 +546,7 @@
             @click="handleUpload"
           >
             <ui-icon><UploadFilled /></ui-icon>
-            <span class="btn-label">上传并编译</span>
+            上传并编译
           </ui-button>
         </span>
       </template>
@@ -575,7 +574,7 @@
         <span class="dialog-footer">
           <ui-button type="primary" @click="configDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">关闭</span>
+            关闭
           </ui-button>
         </span>
       </template>
@@ -598,7 +597,7 @@
           <ui-form label-width="140px" style="margin-top: 16px">
             <ui-form-item label="默认参数">
               <ui-tag type="info" size="small" style="margin-right: 8px">--prefix (由系统自动设置)</ui-tag>
-              <span style="font-size: 12px; color: var(--ui-text-color-secondary)">
+              <span style="font-size: 12px; color: var(--muted-foreground)">
                 以下参数将自动添加
               </span>
             </ui-form-item>
@@ -616,7 +615,7 @@
                 :rows="8"
                 placeholder="每行一个参数，例如：&#10;--with-http_image_filter_module&#10;--with-http_geoip_module&#10;&#10;注意：--prefix 参数由系统自动设置，不能覆盖。"
               />
-              <div style="margin-top: 8px; font-size: 12px; color: var(--ui-text-color-secondary)">
+              <div style="margin-top: 8px; font-size: 12px; color: var(--muted-foreground)">
                 提示：可添加额外的模块或配置选项，每行一个参数
               </div>
             </ui-form-item>
@@ -643,7 +642,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="handleCompileCancel">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">{{ compiling ? '编译中...' : '关闭' }}</span>
+            {{ compiling ? '编译中...' : '关闭' }}
           </ui-button>
           <ui-button
             v-if="!compiling"
@@ -651,7 +650,7 @@
             @click="handleStartCompile"
           >
             <ui-icon><Tools /></ui-icon>
-            <span class="btn-label">开始编译</span>
+            开始编译
           </ui-button>
         </span>
       </template>
@@ -661,6 +660,7 @@
 </template>
 
 <script setup lang="ts">
+import PageHeading from '@/components/app/PageHeading.vue'
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from '@/lib/feedback'
 import { nginxApi } from '../api/nginx'
@@ -693,7 +693,7 @@ const sortedVersions = computed(() => {
     ...versions.value.filter((item) => item.directory !== pinnedVersion.value.directory)
   ]
 })
-// 常用 Nginx 版本列表，用于下拉选择；也可以手动输入任意版本号
+// 常用 Nginx / Tengine 版本列表，用于下拉选择；也可以手动输入任意版本号
 const builtinVersions = ref([
   '1.31.10', // mainline
   '1.26.2',
@@ -873,7 +873,7 @@ const getUrlCheckErrorMessage = (result) => {
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
       return '未知错误'
     }
-    
+
     // 安全地访问 error 属性
     if ('error' in result) {
       const errorValue = result.error
@@ -890,7 +890,7 @@ const getUrlCheckErrorMessage = (result) => {
         return '未知错误'
       }
     }
-    
+
     return '未知错误'
   } catch (e) {
     console.error('获取错误信息失败:', e)
@@ -901,7 +901,7 @@ const getUrlCheckErrorMessage = (result) => {
 const checkUrl = async () => {
   // 如果没有输入 URL，使用默认地址
   const url = downloadForm.value.url || getDefaultUrl()
-  
+
   if (!url || url.includes('<version>')) {
     ElMessage.warning('请先输入版本号或下载地址')
     return
@@ -909,13 +909,13 @@ const checkUrl = async () => {
 
   checkingUrl.value = true
   urlCheckResult.value = null // 先清空之前的结果
-  
+
   try {
     const result = await nginxApi.checkDownloadUrl(url)
-    
+
     // 处理各种可能的返回格式
     let processedResult = null
-    
+
     try {
       // 如果是字符串，尝试解析
       if (typeof result === 'string') {
@@ -953,14 +953,14 @@ const checkUrl = async () => {
         error: '处理返回结果失败'
       }
     }
-    
+
     // 确保对象包含必要的属性，统一格式
     // 安全地获取属性值
     let accessible = false
     if (processedResult.accessible === true || processedResult.accessible === 'true' || processedResult.accessible === 1) {
       accessible = true
     }
-    
+
     let errorMsg = null
     if (processedResult.error !== undefined && processedResult.error !== null) {
       if (typeof processedResult.error === 'string') {
@@ -969,14 +969,14 @@ const checkUrl = async () => {
         errorMsg = String(processedResult.error)
       }
     }
-    
+
     urlCheckResult.value = {
       accessible: accessible,
       content_length: (typeof processedResult.content_length === 'number') ? processedResult.content_length : null,
       status_code: (typeof processedResult.status_code === 'number') ? processedResult.status_code : null,
       error: errorMsg
     }
-    
+
     if (urlCheckResult.value.accessible) {
       ElMessage.success('地址可访问')
     } else {
@@ -985,10 +985,10 @@ const checkUrl = async () => {
     }
   } catch (error) {
     console.error('URL 检查出错:', error, typeof error, error?.constructor?.name)
-    
+
     // 确保错误处理总是创建对象
     let errorMessage = '检查失败'
-    
+
     try {
       // 处理各种错误格式
       if (error) {
@@ -1027,7 +1027,7 @@ const checkUrl = async () => {
       console.error('错误处理失败:', e)
       errorMessage = '检查失败，请查看控制台'
     }
-    
+
     // 确保创建有效的错误对象
     urlCheckResult.value = {
       accessible: false,
@@ -1035,7 +1035,7 @@ const checkUrl = async () => {
       status_code: null,
       error: String(errorMessage)
     }
-    
+
     ElMessage.error(String(errorMessage))
   } finally {
     checkingUrl.value = false
@@ -1059,7 +1059,7 @@ const startProgressPolling = (version, onComplete) => {
   if (progressInterval) {
     clearInterval(progressInterval)
   }
-  
+
   // 重置进度
   downloadProgress.value = {
     status: 'downloading',
@@ -1068,24 +1068,24 @@ const startProgressPolling = (version, onComplete) => {
     percentage: 0,
     error: null
   }
-  
+
   // 开始轮询进度
   progressInterval = setInterval(async () => {
     try {
       const progress = await nginxApi.getDownloadProgress(version)
       downloadProgress.value = progress
-      
+
       // 如果完成或出错，停止轮询
       if (progress.status === 'completed' || progress.status === 'error') {
         if (progressInterval) {
           clearInterval(progressInterval)
           progressInterval = null
         }
-        
+
         if (progress.status === 'error') {
           ElMessage.error(`下载失败: ${progress.error || '未知错误'}`)
         }
-        
+
         // 调用完成回调
         if (onComplete) {
           onComplete(progress.status === 'completed')
@@ -1127,28 +1127,28 @@ const handleDownload = async () => {
     ElMessage.warning('请先输入版本号')
     return
   }
-  
+
   // 如果 URL 可访问性检查失败，阻止下载
   if (isUrlCheckResultValid(urlCheckResult.value) && urlCheckResult.value.accessible === false) {
     ElMessage.warning('下载地址不可访问，请检查后重试')
     return
   }
-  
+
   const targetVersion = downloadForm.value.engine === 'tengine'
     ? `tengine-${downloadForm.value.version.replace(/^tengine-/, '')}`
     : downloadForm.value.version
   // 如果没有输入 URL，使用默认地址
   const downloadUrl = downloadForm.value.url || getDefaultUrl()
-  
+
   // 确保 URL 有效
   if (!downloadUrl || downloadUrl.includes('<version>')) {
     ElMessage.warning('下载地址无效，请检查版本号')
     return
   }
-  
+
   downloadLoading.value = true
   setBuilding(targetVersion, true)
-  
+
   try {
     // 启动下载任务（后端会立即返回，下载在后台进行）
     await nginxApi.downloadAndBuild({
@@ -1156,17 +1156,17 @@ const handleDownload = async () => {
       engine: downloadForm.value.engine,
       url: downloadUrl
     })
-    
+
     // 开始进度轮询，等待下载完成
     let downloadCompleted = false
     let downloadError = null
-    
+
     await new Promise<void>((resolve) => {
       startProgressPolling(targetVersion, (success) => {
         downloadCompleted = success
         resolve()
       })
-      
+
       // 设置超时（最多等待1小时）
       setTimeout(() => {
         if (progressInterval) {
@@ -1177,7 +1177,7 @@ const handleDownload = async () => {
         resolve()
       }, 3600000) // 1小时超时
     })
-    
+
     // 下载完成后的处理
     if (downloadCompleted) {
       ElMessage.success('源码包下载成功')
@@ -1304,13 +1304,13 @@ const forceStopVersion = async (directory) => {
 
 const compileVersion = async (directory) => {
   const target = versions.value.find((item) => item.directory === directory)
-  
+
   // 如果版本正在运行，提示用户需要先停止
   if (target && target.running) {
     ElMessage.warning('该版本正在运行中，请先停止后再重新编译')
     return
   }
-  
+
   // 如果版本已编译，确认是否要重新编译
   if (target && target.compiled) {
     try {
@@ -1327,7 +1327,7 @@ const compileVersion = async (directory) => {
       return
     }
   }
-  
+
   currentCompileVersion.value = directory
   customConfigureArgs.value = ''
   compileActiveTab.value = 'config'
@@ -1342,7 +1342,7 @@ const handleStartCompile = async () => {
   compiling.value = true
   compileActiveTab.value = 'logs'
   compileLogs.value = []
-  
+
   try {
     await nginxApi.compileVersion(
       directory,
@@ -1417,10 +1417,10 @@ const upgradeToProduction = async (directory) => {
 const forceReleaseHttpPort = async () => {
   try {
     await nginxApi.forceReleaseNginxPorts()
-    ElMessage.success('已尝试强制释放Nginx端口（80和443）')
+    ElMessage.success('已尝试强制释放 Nginx 端口（80和443）')
     await loadVersions()
   } catch (error) {
-    ElMessage.error(error.detail || '强制释放Nginx端口失败')
+    ElMessage.error(error.detail || '强制释放 Nginx 端口失败')
   }
 }
 
@@ -1489,14 +1489,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
 .version-card {
   height: 100%;
 }
@@ -1541,7 +1533,7 @@ onUnmounted(() => {
 
 .version-sub {
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
@@ -1567,7 +1559,7 @@ onUnmounted(() => {
 }
 
 .pid-running {
-  color: var(--ui-color-success);
+  color: var(--chart-1);
   font-weight: 600;
 }
 
@@ -1587,34 +1579,23 @@ onUnmounted(() => {
   padding: 0;
 }
 
-.action-icon-btn .ui-icon {
-  font-size: 16px;
-}
-
 .directory-text {
   font-weight: 600;
 }
 
 .running-flag {
-  color: var(--ui-color-primary);
+  color: var(--primary);
 }
 
 
 .running-version {
-  border: 2px solid var(--ui-color-success);
-  box-shadow: 0 2px 12px 0 rgba(103, 194, 58, 0.3);
-}
-
-.running-version:hover {
-  box-shadow: 0 4px 16px 0 rgba(103, 194, 58, 0.4);
-  transform: translateY(-2px);
-  transition: all 0.3s ease;
+  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
 }
 
 .config-dialog-meta {
   margin-bottom: 8px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   word-break: break-all;
 }
 
@@ -1625,9 +1606,9 @@ onUnmounted(() => {
 .compile-log-container {
   height: 400px;
   max-height: 50vh;
-  border: 1px solid var(--ui-border-color);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background-color: #1e1e1e;
+  background-color: var(--background);
   padding: 12px;
   overflow: auto;
 }
@@ -1636,7 +1617,7 @@ onUnmounted(() => {
   font-family: 'Courier New', monospace;
   font-size: 13px;
   line-height: 1.6;
-  color: #d4d4d4;
+  color: var(--foreground);
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -1646,15 +1627,15 @@ onUnmounted(() => {
 }
 
 .log-line.error {
-  color: #f48771;
+  color: var(--chart-5);
 }
 
 .log-line.success {
-  color: #4ec9b0;
+  color: var(--primary);
 }
 
 .log-placeholder {
-  color: #858585;
+  color: var(--muted-foreground);
   font-style: italic;
 }
 
@@ -1665,35 +1646,7 @@ onUnmounted(() => {
 
 .compile-dialog :deep(.ui-dialog__body) {
   max-height: calc(90vh - 120px);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.compile-dialog :deep(.ui-tabs) {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.compile-dialog :deep(.ui-tabs__content) {
-  flex: 1;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.compile-dialog :deep(.ui-tab-pane) {
-  flex: 1;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.compile-dialog :deep(.ui-form) {
   overflow-y: auto;
-  max-height: calc(90vh - 200px);
 }
 
 @media (max-width: 900px) {

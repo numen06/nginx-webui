@@ -1,5 +1,5 @@
 # ==================== 第一阶段：构建前端 ====================
-FROM alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/node:20.16 AS frontend-builder
+FROM --platform=$BUILDPLATFORM alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/node:20.16 AS frontend-builder
 
 # 前端构建不注入应用版本；展示版本由运行时后端（backend/VERSION / 配置）通过接口提供
 WORKDIR /app/frontend
@@ -12,8 +12,8 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com
 
 # 仅复制依赖文件以利用缓存
 COPY --chown=node:node frontend/package*.json ./
-RUN npm ci --include=dev --registry=${NPM_REGISTRY} && \
-    npm cache clean --force && \
+RUN --mount=type=cache,id=webui-npm,target=/home/node/.npm,uid=1000,gid=1000 \
+    npm ci --include=dev --no-audit --no-fund --prefer-offline --registry=${NPM_REGISTRY} --replace-registry-host=always && \
     rm -f /home/node/.npmrc
 
 COPY --chown=node:node frontend/ ./
@@ -21,9 +21,7 @@ RUN npm run build && \
     rm -rf node_modules && \
     rm -rf /tmp/* /home/node/.npm /home/node/.cache
 
-# ==================== 共用：基础 RPM（含 Nginx 源码编译链，供容器启动时或用户界面编译）====================
-# 说明：镜像构建阶段不编译 Nginx；运行时首次启动可从 default-nginx 源码包自动编译。gcc/make/*-devel 与运行时库同层，只 dnf 一次。
-FROM ac2-registry.cn-hangzhou.cr.aliyuncs.com/ac2/base:alinux3.2104-py312 AS alinux-dnf-base
+FROM ac2-registry.cn-hangzhou.cr.aliyuncs.com/ac2/base:alinux3.2104-py312 AS runtime-base
 
 ARG DNF_TIMEOUT=30
 ARG DNF_RETRIES=10
@@ -31,116 +29,72 @@ ARG DNF_MAX_PARALLEL_DOWNLOADS=10
 ARG DNF_INSTALL_WEAK_DEPS=False
 ARG ALINUX_REPO_BASE_URL=https://mirrors.aliyun.com
 
-RUN set -eux; \
-    find /etc/yum.repos.d -type f -name '*.repo' -exec sed -i \
-        -e "s#http://mirrors.cloud.aliyuncs.com#${ALINUX_REPO_BASE_URL}#g" \
-        -e "s#https://mirrors.cloud.aliyuncs.com#${ALINUX_REPO_BASE_URL}#g" \
-        {} +; \
-    rm -f /var/lib/rpm/__db* || true; \
-    rpm --rebuilddb || true; \
-    dnf install -y \
-        --setopt=timeout=${DNF_TIMEOUT} \
-        --setopt=retries=${DNF_RETRIES} \
-        --setopt=max_parallel_downloads=${DNF_MAX_PARALLEL_DOWNLOADS} \
-        --setopt=install_weak_deps=${DNF_INSTALL_WEAK_DEPS} \
-        --setopt=tsflags=nodocs \
-        tar \
-        ca-certificates \
-        pcre zlib openssl \
-        gcc gcc-c++ make \
-        pcre-devel zlib-devel openssl-devel && \
-    dnf clean all && \
-    rm -rf /var/cache/dnf/* /tmp/* /var/tmp/*
+ARG TARGETARCH
+COPY scripts/install-build-tools.sh /usr/local/bin/install-build-tools
+RUN sed -i 's/\r$//' /usr/local/bin/install-build-tools && chmod +x /usr/local/bin/install-build-tools
+RUN --mount=type=bind,source=build-resources,target=/build-resources \
+    --mount=type=cache,id=webui-dnf-${TARGETARCH},target=/var/cache/dnf,sharing=private \
+    set -eu; \
+    sed -i "s#https\?://mirrors.cloud.aliyuncs.com#${ALINUX_REPO_BASE_URL}#g" /etc/yum.repos.d/*.repo; \
+    rm -f /var/lib/rpm/__db*; \
+    /usr/local/bin/install-build-tools --runtime; \
+    rm -rf /tmp/* /var/tmp/*
 
-# ==================== 第二阶段：运行后端 ====================
-# 说明：不在镜像构建阶段编译 Nginx；将官方源码包放入镜像，由应用首次启动时自动编译并同步到 versions/last。
-FROM alinux-dnf-base
+FROM runtime-base AS toolchain
+RUN --mount=type=bind,source=build-resources,target=/build-resources \
+    --mount=type=cache,id=webui-dnf-${TARGETARCH},target=/var/cache/dnf,sharing=private \
+    /usr/local/bin/install-build-tools --build
 
-# 应用版本以镜像内 /app/backend/config.yaml 的 app.version 为准（不在此硬编码）
-ENV PYTHONUNBUFFERED=1
-ENV APP_PORT=8000
-
-ARG DNF_TIMEOUT=30
-ARG DNF_RETRIES=10
-ARG DNF_MAX_PARALLEL_DOWNLOADS=10
-ARG DNF_INSTALL_WEAK_DEPS=False
+# ARM64 上 psutil 等依赖可能需要编译，先在构建阶段生成 wheel。
+FROM toolchain AS python-wheels
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN --mount=type=cache,id=webui-pip-${TARGETARCH},target=/root/.cache/pip \
+    python3 -m pip wheel --index-url="${PIP_INDEX_URL}" -w /wheels -r /tmp/requirements.txt
 
-#设置时区
-RUN ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+FROM toolchain AS engine-builder
+WORKDIR /build
+COPY backend/default-nginx/ default-nginx/
+COPY backend/app/utils/nginx_source.py app/utils/nginx_source.py
+COPY scripts/build-default-engines.py ./
+RUN python3 build-default-engines.py
 
-# 仅增量安装运行时工具与 certbot（基础层已含 tar/pcre/zlib/openssl、证书与编译链）
-# 说明：
-# - 阿里云龙蜥镜像在某些环境下 RPM 数据库可能是 bdb_ro，只读导致 dnf 事务失败
-# - 这里先尽量修复 RPM 数据库，再用 dnf 安装，避免 update 带来额外风险
-RUN set -eux; \
-    rm -f /var/lib/rpm/__db* || true; \
-    rpm --rebuilddb || true; \
-    dnf install -y \
-        --setopt=timeout=${DNF_TIMEOUT} \
-        --setopt=retries=${DNF_RETRIES} \
-        --setopt=max_parallel_downloads=${DNF_MAX_PARALLEL_DOWNLOADS} \
-        --setopt=install_weak_deps=${DNF_INSTALL_WEAK_DEPS} \
-        --setopt=tsflags=nodocs \
-        curl wget \
-        iproute iputils net-tools \
-        certbot python3-certbot-nginx && \
-    dnf clean all && \
-    rm -rf /var/cache/dnf/* /tmp/* /var/tmp/*
+# 将应用和依赖安装到独立目录，两个目标复用同一份构建结果。
+FROM runtime-base AS payload
+RUN --mount=type=bind,from=python-wheels,source=/wheels,target=/wheels \
+    mkdir -p /stage/opt/ac2/lib && ln -s lib /stage/opt/ac2/lib64 && \
+    python3 -m pip install --root=/stage --no-compile --no-cache-dir --no-index /wheels/*.whl
+WORKDIR /stage/app
+RUN mkdir -p data/backend data/logs data/ssl data/letsencrypt \
+        data/nginx/versions data/nginx/build data/nginx/build_logs nginx backend \
+        /stage/var/log /stage/etc && \
+    date +%Y%m%d%H%M%S > data/backend/.build_time && \
+    ln -s /usr/share/zoneinfo/Asia/Shanghai /stage/etc/localtime && \
+    ln -s /app/data/backend backend/data && \
+    ln -s /app/data/logs /stage/var/log/nginx && \
+    ln -s /app/data/ssl nginx/ssl && \
+    ln -s /app/data/nginx/versions nginx/versions && \
+    ln -s /app/data/nginx/build_logs nginx/build_logs
+COPY docker-entrypoint.sh start.sh
+RUN sed -i 's/\r$//' start.sh && chmod +x start.sh
+COPY --from=engine-builder /opt/engines/ /stage/opt/engines/
+COPY --from=frontend-builder /app/frontend/dist/ backend/static/
+COPY backend/ backend/
 
-# 设置工作目录
+# 离线自定义编译使用 docker build --target full，直接复用工具链。
+FROM toolchain AS full
+COPY --from=payload /stage/ /
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APP_PORT=8000
 WORKDIR /app
-
-# 复制后端代码与仓库内置的 Nginx、Tengine 源码包
-COPY backend/ /app/backend/
-
-# 校验默认源码包已进入镜像，并清理可能存在的缓存文件
-RUN set -eux; \
-    test -f /app/backend/default-nginx/nginx-1.31.10.tar.gz; \
-    test -f /app/backend/default-nginx/tengine-3.2.0-rc6.tar.gz; \
-    find /app/backend -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true; \
-    find /app/backend -type f -name "*.pyc" -delete 2>/dev/null || true; \
-    find /app/backend -type f -name "*.pyo" -delete 2>/dev/null || true
-
-# 安装 Python 依赖（合并命令减少层数）
-RUN pip install --upgrade pip --index-url=${PIP_INDEX_URL} && \
-    cd /app/backend && pip install --no-cache-dir --index-url=${PIP_INDEX_URL} -r requirements.txt && \
-    rm -rf /root/.cache/pip /root/.config/pip
-
-# 准备数据目录结构，便于通过 /app/data 单目录持久化
-# 同时清理临时文件和缓存
-# 记录构建时间作为系统版本
-RUN BUILD_TIME=$(date +%Y%m%d%H%M%S) && \
-    mkdir -p /app/data/backend \
-    && mkdir -p /app/data/logs \
-    && mkdir -p /app/data/ssl \
-    && mkdir -p /app/data/letsencrypt \
-    && mkdir -p /app/data/nginx/versions \
-    && mkdir -p /app/data/nginx/build \
-    && mkdir -p /app/data/nginx/build_logs \
-    && mkdir -p /app/nginx \
-    && echo "$BUILD_TIME" > /app/data/backend/.build_time \
-    && rm -rf /app/backend/data && ln -s /app/data/backend /app/backend/data \
-    && rm -rf /var/log/nginx && ln -s /app/data/logs /var/log/nginx \
-    && rm -rf /app/nginx/ssl && ln -s /app/data/ssl /app/nginx/ssl \
-    && rm -rf /app/nginx/versions && ln -s /app/data/nginx/versions /app/nginx/versions \
-    && rm -rf /app/nginx/build_logs && ln -s /app/data/nginx/build_logs /app/nginx/build_logs \
-    && rm -rf /tmp/* /var/tmp/* \
-    && find /app/backend -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true \
-    && find /app/backend -type f -name "*.pyc" -delete 2>/dev/null || true
-
-# 从第一阶段复制前端构建产物
-COPY --from=frontend-builder /app/frontend/dist/ /app/backend/static/
-
-# 恢复工作目录
-WORKDIR /app
-
-# 既有 Nginx 先启动，WebUI 后初始化，避免容器重启时反向代理长时间中断。
-COPY docker-entrypoint.sh /app/start.sh
-RUN sed -i 's/\r$//' /app/start.sh && chmod +x /app/start.sh
-
-# 暴露端口
+RUN python3 -m pip check
 EXPOSE 8000
+CMD ["/app/start.sh"]
 
-# 启动服务（直接启动 Python/FastAPI）
+# 默认镜像仅在管理员请求自定义编译时安装工具链。
+FROM runtime-base AS runtime
+COPY --from=payload /stage/ /
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APP_PORT=8000
+WORKDIR /app
+RUN python3 -m pip check
+EXPOSE 8000
 CMD ["/app/start.sh"]

@@ -533,11 +533,6 @@ onMounted(() => {
   width: min(23rem, 100%);
 }
 
-.filter-toolbar :deep(.ui-date-editor) {
-  height: 2.25rem;
-  border-radius: 0.375rem;
-}
-
 .rotate-strip {
   display: flex;
   min-width: 0;
