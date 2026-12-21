@@ -2,7 +2,7 @@
 
 通过浏览器管理 Nginx 和 Tengine。可以编辑站点配置、测试并重载服务，管理 HTTPS 证书、阿里云 DNS 解析和静态文件，也可以查看访问日志与流量统计。
 
-**当前正式版 [1.2.1](release-notes/1.2.1.md)** · [快速部署](#快速部署) · [界面预览](#界面预览) · [备份和升级](#备份和升级) · [历史版本](release-notes/)
+**当前正式版 [1.2.2](release-notes/1.2.2.md)** · [快速部署](#快速部署) · [界面预览](#界面预览) · [备份和升级](#备份和升级) · [历史版本](release-notes/)
 
 ## 快速部署
 
@@ -20,7 +20,7 @@ docker run -d \
   -p 443:443 \
   -p 8000:8000 \
   -v /opt/nginx-webui/data:/app/data \
-  registry.cn-shanghai.aliyuncs.com/numen/nginx-webui:1.2.1
+  registry.cn-shanghai.aliyuncs.com/numen/nginx-webui:1.2.2
 ```
 
 1. 打开 `http://服务器IP:8000`，用户名为 `admin`。在服务器终端运行以下命令查看初始密码。
@@ -43,7 +43,7 @@ docker compose up -d --no-build nginx-webui
 
 ### 离线安装
 
-无法访问镜像仓库时，可在 [Gitee 发行版](https://gitee.com/numen06/nginx-webui/releases/tag/v1.2.1) 下载适合服务器架构的两个分卷和 `SHA256SUMS.txt`。按照 [离线导入说明](release-notes/1.2.1.md#离线导入) 合并、校验并导入镜像，再运行上面的部署命令。
+无法访问镜像仓库时，可在 [Gitee 发行版](https://gitee.com/numen06/nginx-webui/releases/tag/v1.2.2) 下载适合服务器架构的两个分卷和 `SHA256SUMS.txt`。按照 [离线导入说明](release-notes/1.2.2.md#离线导入) 合并、校验并导入镜像，再运行上面的部署命令。
 
 ## 国产化引擎支持
 
@@ -60,7 +60,7 @@ Nginx 和 Tengine 使用同一套管理界面，配置编辑、证书、日志�
 
 镜像提供 Linux amd64 和 arm64 两种架构。项目使用麒麟、统信、openEuler 或国产 CPU 时，需要在对应环境完成适配验收。本版提供基于 OpenSSL 的常规 HTTPS，国密 HTTPS 需要配套 Tongsuo、国密证书和专项验证。
 
-升级时保留已有运行版和站点配置。若数据目录中的同名源码包与镜像中的版本不一致，系统会保留现有文件，管理员可在 **引擎管理** 中手动编译。[1.2.1 升级说明](release-notes/1.2.1.md)
+升级时保留已有运行版和站点配置。若数据目录中的同名源码包与镜像中的版本不一致，系统会保留现有文件，管理员可在 **引擎管理** 中手动编译。[1.2.2 升级说明](release-notes/1.2.2.md)
 
 ## 日常怎么用
 
@@ -111,8 +111,8 @@ AccessKey Secret 只保存在服务器数据目录，页面不会回显。建议
 ## 备份和升级
 
 1. 记下当前镜像标签、端口映射、数据挂载路径及运行引擎。备份配置、证书、站点文件和数据库。复制整个数据目录时，应先停止写入并安排维护窗口。
-2. 将镜像更新到 `registry.cn-shanghai.aliyuncs.com/numen/nginx-webui:1.2.1`，保持原有挂载与端口设置，重新创建容器。请勿清空 `/app/data`。
-3. 检查 `/api/health` 返回的 JSON，确认 `status` 为 `ok`、`config_loaded` 为 `true`。登录后检查引擎、站点、反向代理和证书。详见 [1.2.1 升级及回退说明](release-notes/1.2.1.md)。
+2. 将镜像更新到 `registry.cn-shanghai.aliyuncs.com/numen/nginx-webui:1.2.2`，保持原有挂载与端口设置，重新创建容器。请勿清空 `/app/data`。
+3. 检查 `/api/health` 返回的 JSON，确认 `status` 为 `ok`、`config_loaded` 为 `true`。登录后检查引擎、站点、反向代理和证书。详见 [1.2.2 升级及回退说明](release-notes/1.2.2.md)。
 
 如果刚启动时打不开页面，运行 `docker logs --tail 100 nginx-webui` 查看进度。使用 Compose 部署时，运行 `docker compose logs --tail 100 nginx-webui`。
 
