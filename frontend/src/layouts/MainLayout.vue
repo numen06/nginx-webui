@@ -207,7 +207,9 @@ async function loadUpdateStatus(showLoading = false) {
     updateStatus.value = {
       hasUpdate: Boolean(response.has_update),
       latestVersion: response.latest_version || null,
-      releaseUrl: response.release_url || null,
+      releaseUrl: response.release_url || (response.latest_version
+        ? `https://gitee.com/numen06/nginx-webui/releases#release-v${encodeURIComponent(response.latest_version)}`
+        : null),
       releaseName: response.release_name || null,
       currentVersion: response.current_version || null,
       releaseBody: response.release_body || null,
@@ -363,7 +365,7 @@ onMounted(() => {
   <NginxSetupWizard v-if="authStore.isAdmin" v-model="showSetupWizard" @complete="handleSetupComplete" />
 
   <Dialog v-model:open="versionDialogVisible">
-    <DialogContent class="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+    <DialogContent class="max-h-[85vh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-xl">
       <DialogHeader>
         <DialogTitle>版本与更新</DialogTitle>
         <DialogDescription>查看当前运行版本和最新发行版。</DialogDescription>
@@ -371,7 +373,7 @@ onMounted(() => {
       <div class="grid gap-3 rounded-lg border p-4 text-sm sm:grid-cols-[9rem_1fr]">
         <span class="text-muted-foreground">当前运行版本</span><span>{{ displayCurrentVersion }}</span>
         <span class="text-muted-foreground">Gitee 最新版本</span><span>{{ updateStatus.latestVersion || '—' }}</span>
-        <span v-if="updateStatus.releaseName" class="text-muted-foreground">Release 名称</span><span v-if="updateStatus.releaseName">{{ updateStatus.releaseName }}</span>
+        <span v-if="updateStatus.releaseName" class="text-muted-foreground">发行版名称</span><span v-if="updateStatus.releaseName">{{ updateStatus.releaseName }}</span>
       </div>
       <div v-if="!updateStatus.checkSuccess" class="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-red-200">
         {{ updateStatus.checkMessage || '检查更新失败' }}
@@ -380,8 +382,8 @@ onMounted(() => {
         发现新版本，请按项目说明升级。
       </div>
       <div v-if="updateStatus.releaseBody" class="space-y-2">
-        <h3 class="text-sm font-medium">发行说明</h3>
-        <pre class="max-h-72 whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs text-muted-foreground">{{ updateStatus.releaseBody }}</pre>
+        <h3 class="text-sm font-medium">本版更新</h3>
+        <div role="region" aria-label="本版更新" tabindex="0" class="max-h-72 overflow-y-auto rounded-lg bg-muted p-3 text-sm leading-6 whitespace-pre-wrap">{{ updateStatus.releaseBody }}</div>
       </div>
       <DialogFooter>
         <Button variant="secondary" :disabled="checkLoading" @click="loadUpdateStatus(true)">
