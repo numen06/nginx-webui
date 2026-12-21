@@ -5,6 +5,7 @@
 import os
 import shutil
 import tarfile
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,7 @@ from fastapi import (
     Query,
     Request,
 )
+from starlette.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -246,6 +248,47 @@ async def list_files(
         )
 
 
+def _save_upload(source, destination: Path) -> int:
+    """Write in bounded chunks and publish only a complete file."""
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".upload-") as tmp:
+        staged = Path(tmp) / "payload"
+        with staged.open("wb") as output:
+            shutil.copyfileobj(source, output, length=1024 * 1024)
+            size = output.tell()
+        if destination.is_file() and not destination.is_symlink():
+            shutil.copymode(destination, staged)
+        staged.replace(destination)
+        return size
+
+
+def _extract_archive(source, filename: str, target: Path) -> int:
+    if filename.lower().endswith(".zip"):
+        with zipfile.ZipFile(source) as archive:
+            archive.extractall(target)
+            return len(archive.infolist())
+    if filename.lower().endswith((".tar.gz", ".tgz", ".tar")):
+        with tarfile.open(fileobj=source, mode="r:*") as archive:
+            archive.extractall(target, filter="data")
+            return len(archive.members)
+    raise HTTPException(status_code=400, detail="仅支持 .zip, .tar.gz, .tgz, .tar")
+
+
+def _compress_directory(folder: Path, destination: Path, fmt: str) -> None:
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".compress-") as tmp:
+        staged = Path(tmp) / "archive"
+        if fmt == "zip":
+            with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+                for item in folder.rglob("*"):
+                    if item.is_file() and not item.is_symlink():
+                        archive.write(item, item.relative_to(folder))
+        else:
+            with tarfile.open(staged, "w:gz", compresslevel=3) as archive:
+                for item in folder.rglob("*"):
+                    if item.is_file():
+                        archive.add(item, arcname=item.relative_to(folder))
+        staged.replace(destination)
+
+
 @router.post("/upload", summary="上传文件")
 @_serialize_engine_route
 async def upload_file(
@@ -278,15 +321,13 @@ async def upload_file(
             file_path = target_dir / filename
 
             # 保存文件
-            with open(file_path, "wb") as f:
-                content = await file.read()
-                f.write(content)
+            size = await run_in_threadpool(_save_upload, file.file, file_path)
 
             uploaded_files.append(
                 {
                     "filename": filename,
                     "path": str(file_path.relative_to(root_dir)),
-                    "size": len(content),
+                    "size": size,
                 }
             )
 
@@ -299,7 +340,7 @@ async def upload_file(
                 target=str(file_path.relative_to(root_dir)),
                 details={
                     "filename": filename,
-                    "size": len(content),
+                    "size": size,
                     "version": version,
                     "root_only": root_only,
                 },
@@ -356,6 +397,8 @@ async def upload_package(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="未选择文件"
             )
 
+        if Path(file.filename).name != file.filename or "\\" in file.filename:
+            raise HTTPException(status_code=400, detail="无效的文件名")
         # 验证文件格式
         filename_lower = file.filename.lower()
         if not any(
@@ -385,9 +428,7 @@ async def upload_package(
             file_path = packages_dir / f"{stem}_{timestamp}{suffix}"
 
         # 保存文件
-        content = await file.read()
-        with open(file_path, "wb") as f:
-            f.write(content)
+        size = await run_in_threadpool(_save_upload, file.file, file_path)
 
         # 记录操作日志
         create_audit_log(
@@ -399,7 +440,7 @@ async def upload_package(
             details={
                 "filename": file.filename,
                 "saved_as": file_path.name,
-                "size": len(content),
+                "size": size,
             },
             ip_address=get_client_ip(request),
         )
@@ -408,7 +449,7 @@ async def upload_package(
             "success": True,
             "message": "资源包上传成功",
             "filename": file_path.name,
-            "size": len(content),
+            "size": size,
         }
     except HTTPException:
         raise
@@ -451,179 +492,6 @@ async def list_packages(current_user: User = Depends(get_current_user)):
                     )
 
         return {"success": True, "packages": packages}
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"列出资源包失败: {str(e)}",
-        )
-
-
-@router.delete("/packages/{filename}", summary="删除已上传的静态资源包")
-async def delete_package(
-    filename: str,
-    request: Request,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """删除已上传的静态资源包"""
-    try:
-        # 验证文件名，防止目录遍历
-        if "/" in filename or ".." in filename:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="无效的文件名"
-            )
-
-        packages_dir = get_packages_dir()
-        file_path = packages_dir / filename
-
-        if not file_path.exists():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="资源包不存在"
-            )
-
-        # 删除文件
-        file_path.unlink()
-
-        # 记录操作日志
-        create_audit_log(
-            db=db,
-            user_id=current_user.id,
-            username=current_user.username,
-            action="package_delete",
-            target=filename,
-            details={},
-            ip_address=get_client_ip(request),
-        )
-
-        return {"success": True, "message": "资源包已删除"}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"删除资源包失败: {str(e)}",
-        )
-
-
-class PackageInfo(BaseModel):
-    """资源包信息"""
-
-    filename: str
-    size: int
-    uploaded_time: str
-
-
-@router.post("/upload-package", summary="上传静态资源包（仅保存，不解压）")
-async def upload_package(
-    request: Request,
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """
-    上传静态资源包到服务器（仅保存，不解压）
-
-    支持的格式：
-    - .zip
-    - .tar.gz / .tgz
-    - .tar
-    """
-    try:
-        if not file.filename:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="未选择文件"
-            )
-
-        filename_lower = file.filename.lower()
-        if not (
-            filename_lower.endswith(".zip")
-            or filename_lower.endswith(".tar.gz")
-            or filename_lower.endswith(".tgz")
-            or filename_lower.endswith(".tar")
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="不支持的文件格式，仅支持 .zip, .tar.gz, .tgz, .tar",
-            )
-
-        packages_dir = get_packages_dir()
-        file_path = packages_dir / file.filename
-
-        # 如果文件已存在，添加时间戳后缀
-        if file_path.exists():
-            import time
-
-            name_parts = file.filename.rsplit(".", 1)
-            if len(name_parts) == 2:
-                file.filename = f"{name_parts[0]}_{int(time.time())}.{name_parts[1]}"
-            else:
-                file.filename = f"{file.filename}_{int(time.time())}"
-            file_path = packages_dir / file.filename
-
-        # 保存文件
-        content = await file.read()
-        with open(file_path, "wb") as f:
-            f.write(content)
-
-        # 记录操作日志
-        create_audit_log(
-            db=db,
-            user_id=current_user.id,
-            username=current_user.username,
-            action="package_upload",
-            target=file.filename,
-            details={"size": len(content)},
-            ip_address=get_client_ip(request),
-        )
-
-        return {
-            "success": True,
-            "message": f"资源包上传成功: {file.filename}",
-            "filename": file.filename,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"上传资源包失败: {str(e)}",
-        )
-
-
-@router.get("/packages", summary="列出已上传的静态资源包")
-async def list_packages(current_user: User = Depends(get_current_user)):
-    """列出所有已上传的静态资源包"""
-    try:
-        packages_dir = get_packages_dir()
-
-        if not packages_dir.exists():
-            return {"success": True, "packages": []}
-
-        packages = []
-        for file_path in packages_dir.iterdir():
-            if file_path.is_file():
-                filename_lower = file_path.name.lower()
-                if (
-                    filename_lower.endswith(".zip")
-                    or filename_lower.endswith(".tar.gz")
-                    or filename_lower.endswith(".tgz")
-                    or filename_lower.endswith(".tar")
-                ):
-                    stat = file_path.stat()
-                    packages.append(
-                        PackageInfo(
-                            filename=file_path.name,
-                            size=stat.st_size,
-                            uploaded_time=datetime.fromtimestamp(
-                                stat.st_mtime
-                            ).isoformat(),
-                        )
-                    )
-
-        # 按上传时间倒序排序
-        packages.sort(key=lambda x: x.uploaded_time, reverse=True)
-
-        return {"success": True, "packages": [p.dict() for p in packages]}
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -783,23 +651,12 @@ async def deploy_package(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"资源包 {filename} 不存在",
                 )
-            tmp_path = package_path
             original_filename = filename
-            # 读取文件内容用于日志记录
-            with open(package_path, "rb") as f:
-                content = f.read()
+            source = package_path.open("rb")
         elif file and file.filename:
-            # 使用新上传的文件
+            # FastAPI 已经将大文件暂存到磁盘，直接复用可寻址的文件对象。
             original_filename = file.filename
-            # 保存上传的文件到临时目录
-            import tempfile
-
-            with tempfile.NamedTemporaryFile(
-                delete=False, suffix=Path(file.filename).suffix
-            ) as tmp_file:
-                content = await file.read()
-                tmp_file.write(content)
-                tmp_path = Path(tmp_file.name)
+            source = file.file
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -838,25 +695,9 @@ async def deploy_package(
             # 确保目标目录存在
             target_dir.mkdir(parents=True, exist_ok=True)
 
-            # 根据文件类型解压
-            filename_lower = original_filename.lower()
-            if filename_lower.endswith(".zip"):
-                with zipfile.ZipFile(tmp_path, "r") as zip_ref:
-                    zip_ref.extractall(target_dir)
-            elif filename_lower.endswith((".tar.gz", ".tgz")):
-                with tarfile.open(tmp_path, "r:gz") as tar_ref:
-                    tar_ref.extractall(target_dir)
-            elif filename_lower.endswith(".tar"):
-                with tarfile.open(tmp_path, "r") as tar_ref:
-                    tar_ref.extractall(target_dir)
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="不支持的文件格式，仅支持 .zip, .tar.gz, .tgz, .tar",
-                )
-
-            rewritten_files = rewrite_static_entry_paths(
-                target_dir, normalized_access_path
+            await run_in_threadpool(_extract_archive, source, original_filename, target_dir)
+            rewritten_files = await run_in_threadpool(
+                rewrite_static_entry_paths, target_dir, normalized_access_path
             )
 
             # 记录操作日志
@@ -868,7 +709,7 @@ async def deploy_package(
                 target=str(target_dir.relative_to(html_dir)),
                 details={
                     "filename": original_filename,
-                    "size": len(content),
+                    "size": package_path.stat().st_size if filename else file.size,
                     "version": version,
                     "extract_to_subdir": extract_to_subdir,
                     "access_path": normalized_access_path,
@@ -889,9 +730,8 @@ async def deploy_package(
                 "rewritten_files": rewritten_files,
             }
         finally:
-            # 清理临时文件（仅当是新上传的文件时）
-            if not filename and tmp_path.exists():
-                tmp_path.unlink()
+            if filename:
+                source.close()
 
     except HTTPException:
         raise
@@ -984,7 +824,7 @@ async def extract_package(
                 target_path = packages_dir / filename
 
             # 复制文件到资源包目录
-            shutil.copy2(package_file, target_path)
+            await run_in_threadpool(shutil.copy2, package_file, target_path)
             package_size = target_path.stat().st_size
             total_size += package_size
 
@@ -1387,8 +1227,7 @@ async def compress_directory(
             )
 
         # 检查目录是否为空
-        items = list(target_path.iterdir())
-        if not items:
+        if not any(target_path.iterdir()):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="文件夹为空，无法压缩"
             )
@@ -1414,60 +1253,35 @@ async def compress_directory(
             archive_name = f"{folder_name}_{timestamp}{ext}"
             archive_path = target_path.parent / archive_name
 
-        # 创建压缩包
-        try:
-            if format == "zip":
-                with zipfile.ZipFile(
-                    archive_path, "w", zipfile.ZIP_DEFLATED
-                ) as zip_ref:
-                    # 遍历文件夹中的所有文件和目录
-                    for item in target_path.rglob("*"):
-                        if item.is_file():
-                            # 计算相对路径（相对于要压缩的文件夹）
-                            arcname = item.relative_to(target_path)
-                            zip_ref.write(item, arcname)
-            else:  # tar.gz
-                with tarfile.open(archive_path, "w:gz") as tar_ref:
-                    # 遍历文件夹中的所有文件和目录
-                    for item in target_path.rglob("*"):
-                        if item.is_file():
-                            # 计算相对路径（相对于要压缩的文件夹）
-                            arcname = item.relative_to(target_path)
-                            tar_ref.add(item, arcname=arcname)
+        await run_in_threadpool(_compress_directory, target_path, archive_path, format)
+        archive_size = archive_path.stat().st_size
+        relative_archive_path = str(archive_path.relative_to(root_dir))
 
-            archive_size = archive_path.stat().st_size
-            relative_archive_path = str(archive_path.relative_to(root_dir))
-
-            # 记录操作日志
-            create_audit_log(
-                db=db,
-                user_id=current_user.id,
-                username=current_user.username,
-                action="dir_compress",
-                target=path,
-                details={
-                    "archive_path": relative_archive_path,
-                    "archive_name": archive_name,
-                    "size": archive_size,
-                    "format": format,
-                    "version": version,
-                    "root_only": root_only,
-                },
-                ip_address=get_client_ip(request),
-            )
-
-            return {
-                "success": True,
-                "message": "文件夹压缩成功",
+        # 记录操作日志
+        create_audit_log(
+            db=db,
+            user_id=current_user.id,
+            username=current_user.username,
+            action="dir_compress",
+            target=path,
+            details={
                 "archive_path": relative_archive_path,
                 "archive_name": archive_name,
                 "size": archive_size,
-            }
-        except Exception as e:
-            # 如果压缩失败，删除已创建的文件
-            if archive_path.exists():
-                archive_path.unlink()
-            raise e
+                "format": format,
+                "version": version,
+                "root_only": root_only,
+            },
+            ip_address=get_client_ip(request),
+        )
+
+        return {
+            "success": True,
+            "message": "文件夹压缩成功",
+            "archive_path": relative_archive_path,
+            "archive_name": archive_name,
+            "size": archive_size,
+        }
 
     except HTTPException:
         raise
@@ -1540,20 +1354,11 @@ async def extract_archive(
         target_dir.mkdir(parents=True, exist_ok=True)
 
         # 解压文件
-        extracted_files = []
         try:
-            if is_zip:
-                with zipfile.ZipFile(archive_path, "r") as zip_ref:
-                    zip_ref.extractall(target_dir)
-                    extracted_files = zip_ref.namelist()
-            elif is_tar_gz:
-                with tarfile.open(archive_path, "r:gz") as tar_ref:
-                    tar_ref.extractall(target_dir)
-                    extracted_files = tar_ref.getnames()
-            elif is_tar:
-                with tarfile.open(archive_path, "r") as tar_ref:
-                    tar_ref.extractall(target_dir)
-                    extracted_files = tar_ref.getnames()
+            with archive_path.open("rb") as source:
+                extracted_count = await run_in_threadpool(
+                    _extract_archive, source, archive_path.name, target_dir
+                )
 
             relative_target_dir = str(target_dir.relative_to(root_dir))
 
@@ -1566,7 +1371,7 @@ async def extract_archive(
                 target=path,
                 details={
                     "extract_to": relative_target_dir,
-                    "extracted_files_count": len(extracted_files),
+                    "extracted_files_count": extracted_count,
                     "version": version,
                     "root_only": root_only,
                 },
@@ -1575,9 +1380,9 @@ async def extract_archive(
 
             return {
                 "success": True,
-                "message": f"压缩包解压成功，共解压 {len(extracted_files)} 个文件/目录",
+                "message": f"压缩包解压成功，共解压 {extracted_count} 个文件/目录",
                 "extract_to": relative_target_dir,
-                "extracted_files_count": len(extracted_files),
+                "extracted_files_count": extracted_count,
             }
         except zipfile.BadZipFile:
             raise HTTPException(

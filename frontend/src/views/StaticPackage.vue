@@ -1,31 +1,32 @@
 <template>
-  <div class="static-package-page page-shell">
+  <div class="page-shell">
+    <PageHeading title="静态资源包管理" description="上传、提取与部署站点资源。">
+      <ui-button
+        type="info"
+        :icon="Refresh"
+        @click="loadPackages"
+        :loading="loadingPackages"
+      >
+        刷新
+      </ui-button>
+      <ui-button
+        type="warning"
+        :icon="Download"
+        @click="extractDialogVisible = true"
+      >
+        提取资源包
+      </ui-button>
+      <ui-button
+        type="primary"
+        :icon="Upload"
+        @click="uploadDialogVisible = true"
+      >
+        上传资源包
+      </ui-button>
+    </PageHeading>
     <ui-card>
-      <template #header>
-        <div class="card-header">
-          <span>静态资源包管理</span>
-        </div>
-      </template>
-
-      <div class="version-info" v-if="selectedDirectory">
-        <ui-descriptions :column="2" border size="small">
-          <ui-descriptions-item label="当前 Nginx 目录">
-            <ui-text type="info" size="small">{{ selectedDirectory || '-' }}</ui-text>
-          </ui-descriptions-item>
-          <ui-descriptions-item label="当前 Nginx 版本">
-            <template v-if="formatVersionLabel(currentVersionInfo)">
-              <ui-tag type="info" size="small">
-                {{ formatVersionLabel(currentVersionInfo) }}
-              </ui-tag>
-            </template>
-            <span v-else style="color: var(--text-secondary)">未知</span>
-          </ui-descriptions-item>
-          <ui-descriptions-item v-if="currentVersionInfo?.running" label="运行状态">
-            <ui-tag type="success" size="small">运行中</ui-tag>
-          </ui-descriptions-item>
-        </ui-descriptions>
-      </div>
-
+      <VersionInfo v-if="selectedDirectory" :directory="selectedDirectory"
+        :version="formatVersionLabel(currentVersionInfo)" :running="currentVersionInfo?.running" />
 
       <!-- 已上传资源包列表 -->
       <div class="packages-section">
@@ -36,30 +37,7 @@
               共 {{ packages.length }} 个资源包
             </ui-text>
           </div>
-          <div class="header-right">
-            <ui-button
-              type="info"
-              :icon="Refresh"
-              @click="loadPackages"
-              :loading="loadingPackages"
-            >
-              刷新
-            </ui-button>
-            <ui-button
-              type="warning"
-              :icon="Download"
-              @click="extractDialogVisible = true"
-            >
-              提取资源包
-            </ui-button>
-            <ui-button
-              type="cyan"
-              :icon="Upload"
-              @click="uploadDialogVisible = true"
-            >
-              上传资源包
-            </ui-button>
-          </div>
+
         </div>
         <ui-table
           :data="packages"
@@ -92,7 +70,7 @@
           </ui-table-column>
           <ui-table-column label="操作" width="380" fixed="right" align="center">
             <template #default="{ row }">
-              <div class="button-group justify-center">
+              <div class="toolbar justify-center">
                 <ui-button
                   type="success"
                   size="small"
@@ -149,10 +127,10 @@
           >
             <ui-button type="primary">
               <ui-icon><FolderOpened /></ui-icon>
-              <span class="btn-label">选择文件</span>
+              选择文件
             </ui-button>
             <template #tip>
-              <div class="ui-upload__tip">
+              <div class="mt-2 text-xs text-muted-foreground">
                 支持 .zip、.tar.gz、.tgz、.tar 格式
               </div>
             </template>
@@ -163,7 +141,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="uploadDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             type="primary"
@@ -172,7 +150,7 @@
             @click="handleUpload"
           >
             <ui-icon><UploadFilled /></ui-icon>
-            <span class="btn-label">上传</span>
+            上传
           </ui-button>
         </span>
       </template>
@@ -234,7 +212,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="extractDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             type="warning"
@@ -243,7 +221,7 @@
             @click="handleExtractConfirm"
           >
             <ui-icon><Download /></ui-icon>
-            <span class="btn-label">确认提取</span>
+            确认提取
           </ui-button>
         </span>
       </template>
@@ -303,7 +281,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="deployDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             type="success"
@@ -312,7 +290,7 @@
             @click="handleDeployConfirm"
           >
             <ui-icon><CircleCheck /></ui-icon>
-            <span class="btn-label">确认部署</span>
+            确认部署
           </ui-button>
         </span>
       </template>
@@ -321,6 +299,8 @@
 </template>
 
 <script setup lang="ts">
+import VersionInfo from '@/components/app/VersionInfo.vue'
+import PageHeading from '@/components/app/PageHeading.vue'
 import { ref, onMounted, computed } from 'vue'
 import { filesApi } from '../api/files'
 import { nginxApi } from '../api/nginx'
@@ -541,12 +521,12 @@ const handleDownloadPackage = (filename) => {
     const baseURL = import.meta.env.VITE_API_BASE_URL || '/api'
     const token = localStorage.getItem('token')
     let url = `${baseURL}/files/packages/download/${encodeURIComponent(filename)}`
-    
+
     // 将 token 添加到 URL 参数中
     if (token) {
       url += `?token=${encodeURIComponent(token)}`
     }
-    
+
     // 直接使用 a 标签下载，浏览器会立即弹出保存对话框
     const a = document.createElement('a')
     a.style.display = 'none'
@@ -555,7 +535,7 @@ const handleDownloadPackage = (filename) => {
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
-    
+
     ElMessage.success('开始下载')
   } catch (error) {
     ElMessage.error('下载失败')
@@ -574,7 +554,7 @@ const handleDeletePackage = async (filename) => {
         type: 'warning'
       }
     )
-    
+
     deleting.value = filename
     try {
       const res = await filesApi.deletePackage(filename)
@@ -652,26 +632,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.version-info {
-  margin-bottom: 16px;
-}
-
-.running-badge {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--nginx-green);
-}
-
-.upload-section {
-  margin-top: 16px;
-}
-
 .packages-section {
   margin-top: 16px;
 }
@@ -682,19 +642,13 @@ onMounted(() => {
   align-items: center;
   margin-bottom: 16px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border);
 }
 
 .section-header .header-left {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.section-header .header-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .section-header h3 {
@@ -704,7 +658,7 @@ onMounted(() => {
 }
 
 .package-count {
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
 }
 
 .filename-cell {
@@ -714,7 +668,7 @@ onMounted(() => {
 }
 
 .file-icon {
-  color: var(--nginx-green);
+  color: var(--primary);
   font-size: 18px;
 }
 

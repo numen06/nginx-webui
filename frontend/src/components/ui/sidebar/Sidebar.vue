@@ -18,6 +18,10 @@ const props = withDefaults(defineProps<SidebarProps>(), {
 })
 
 const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+
+function closeOnNavigate(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('a[href]')) setOpenMobile(false)
+}
 </script>
 
 <template>
@@ -42,10 +46,10 @@ const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
       }"
     >
       <SheetHeader class="sr-only">
-        <SheetTitle>Sidebar</SheetTitle>
-        <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+        <SheetTitle>导航菜单</SheetTitle>
+        <SheetDescription>选择要打开的页面。</SheetDescription>
       </SheetHeader>
-      <div class="flex h-full w-full flex-col">
+      <div class="flex h-full w-full flex-col" @click="closeOnNavigate">
         <slot />
       </div>
     </SheetContent>

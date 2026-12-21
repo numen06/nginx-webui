@@ -1,54 +1,48 @@
 <template>
-  <div class="files-page page-shell">
+  <div class="page-shell">
+    <PageHeading title="文件管理" description="浏览运行目录，上传或编辑站点文件。">
+      <ui-select
+        v-model="selectedDirectory"
+        placeholder="选择 Nginx 目录/版本"
+        class="w-full sm:w-60"
+        @change="handleDirectoryChange"
+      >
+        <ui-option
+          v-for="version in versions"
+          :key="version.directory"
+          :label="formatOptionLabel(version)"
+          :value="version.directory"
+        />
+      </ui-select>
+      <ui-switch
+        v-if="authStore.isAdmin"
+        v-model="rootOnly"
+        active-text="整个目录"
+        inactive-text="仅 HTML"
+        @change="handleRootOnlyChange"
+      />
+      <ui-button size="small" type="info" @click="handleGoRoot">
+        <ui-icon><HomeFilled /></ui-icon>
+        根目录
+      </ui-button>
+      <ui-button size="small" type="info" @click="handleGoParent" :disabled="!currentPath">
+        <ui-icon><ArrowUpBold /></ui-icon>
+        上一级
+      </ui-button>
+      <ui-button size="small" type="primary" @click="handleUpload">
+        <ui-icon><UploadFilled /></ui-icon>
+        上传文件
+      </ui-button>
+      <ui-button size="small" @click="handleCreateDir">
+        <ui-icon><FolderAdd /></ui-icon>
+        新建文件夹
+      </ui-button>
+      <ui-button size="small" type="info" text @click="handleRefresh">
+        <ui-icon><RefreshRight /></ui-icon>
+        刷新
+      </ui-button>
+    </PageHeading>
     <ui-card>
-      <template #header>
-        <div class="card-header">
-          <span>文件管理</span>
-          <div class="card-actions">
-            <ui-select
-              v-model="selectedDirectory"
-              placeholder="选择 Nginx 目录/版本"
-              style="width: 240px; margin-right: 8px"
-              @change="handleDirectoryChange"
-            >
-              <ui-option
-                v-for="version in versions"
-                :key="version.directory"
-                :label="formatOptionLabel(version)"
-                :value="version.directory"
-              />
-            </ui-select>
-            <ui-switch
-              v-if="authStore.isAdmin"
-              v-model="rootOnly"
-              active-text="整个目录"
-              inactive-text="仅 HTML"
-              style="margin-right: 8px"
-              @change="handleRootOnlyChange"
-            />
-            <ui-button size="small" type="info" @click="handleGoRoot">
-              <ui-icon><HomeFilled /></ui-icon>
-              <span class="btn-label">根目录</span>
-            </ui-button>
-            <ui-button size="small" type="info" @click="handleGoParent" :disabled="!currentPath">
-              <ui-icon><ArrowUpBold /></ui-icon>
-              <span class="btn-label">上一级</span>
-            </ui-button>
-            <ui-button size="small" type="primary" @click="handleUpload">
-              <ui-icon><UploadFilled /></ui-icon>
-              <span class="btn-label">上传文件</span>
-            </ui-button>
-            <ui-button size="small" type="cyan" @click="handleCreateDir">
-              <ui-icon><FolderAdd /></ui-icon>
-              <span class="btn-label">新建文件夹</span>
-            </ui-button>
-            <ui-button size="small" type="info" text @click="handleRefresh">
-              <ui-icon><RefreshRight /></ui-icon>
-              <span class="btn-label">刷新</span>
-            </ui-button>
-          </div>
-        </div>
-      </template>
       <div class="path-info" v-if="displayRootPath || currentPath">
         <div class="path-line">
           <span class="path-label">根路径：</span>
@@ -59,22 +53,8 @@
           <span class="path-value">/{{ currentPath || '' }}</span>
         </div>
       </div>
-      <div class="version-info" v-if="selectedDirectory">
-        <ui-descriptions :column="2" border size="small">
-          <ui-descriptions-item label="当前 Nginx 目录">
-            <ui-text type="info" size="small">{{ selectedDirectory || '-' }}</ui-text>
-          </ui-descriptions-item>
-          <ui-descriptions-item label="当前 Nginx 版本">
-            <ui-tag v-if="formatVersionLabel(currentVersionInfo)" type="info" size="small">
-              {{ formatVersionLabel(currentVersionInfo) }}
-            </ui-tag>
-            <span v-else class="text-muted">未知</span>
-          </ui-descriptions-item>
-          <ui-descriptions-item v-if="currentVersionInfo?.running" label="运行状态" :span="2">
-            <ui-tag type="success" size="small">运行中</ui-tag>
-          </ui-descriptions-item>
-        </ui-descriptions>
-      </div>
+      <VersionInfo v-if="selectedDirectory" :directory="selectedDirectory"
+        :version="formatVersionLabel(currentVersionInfo)" :running="currentVersionInfo?.running" />
       <ui-table
         :data="fileList"
         style="width: 100%"
@@ -165,7 +145,6 @@
                 <ui-tooltip content="下载" placement="top">
                   <ui-button
                     size="small"
-                    type="cyan"
                     circle
                     aria-label="下载文件"
                     @click="handleDownload(row)"
@@ -248,8 +227,8 @@
 
       <!-- 文件编辑对话框（MonacoEditor） -->
       <ui-dialog
-        v-model="editDialogVisible" 
-        title="编辑文件" 
+        v-model="editDialogVisible"
+        title="编辑文件"
         width="75%"
         top="4vh"
         class="edit-dialog"
@@ -266,11 +245,11 @@
           <span class="dialog-footer">
             <ui-button @click="editDialogVisible = false">
               <ui-icon><CloseBold /></ui-icon>
-              <span class="btn-label">取 消</span>
+              取 消
             </ui-button>
             <ui-button type="primary" @click="submitEdit">
               <ui-icon><Check /></ui-icon>
-              <span class="btn-label">保 存</span>
+              保 存
             </ui-button>
           </span>
         </template>
@@ -280,6 +259,8 @@
 </template>
 
 <script setup lang="ts">
+import VersionInfo from '@/components/app/VersionInfo.vue'
+import PageHeading from '@/components/app/PageHeading.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useAuthStore } from '@/store/auth'
 import { filesApi } from '../api/files'
@@ -351,7 +332,6 @@ const rootBasePath = ref('')
 const displayRootPath = computed(() => {
   return (rootBasePath.value || '').replace(/\/+$/, '')
 })
-
 
 const loadVersions = async () => {
   try {
@@ -575,17 +555,17 @@ const handleDownload = (file) => {
     const token = localStorage.getItem('token')
     const encodedPath = file.path.split('/').map(segment => encodeURIComponent(segment)).join('/')
     let url = `${baseURL}/files/download/${encodedPath}`
-    
+
     // 构建查询参数
     const params = []
     if (selectedDirectory.value) params.push(`version=${encodeURIComponent(selectedDirectory.value)}`)
     if (rootOnly.value) params.push('root_only=true')
     if (token) params.push(`token=${encodeURIComponent(token)}`)
-    
+
     if (params.length > 0) {
       url += '?' + params.join('&')
     }
-    
+
     // 直接使用 a 标签下载，浏览器会立即弹出保存对话框
     const a = document.createElement('a')
     a.style.display = 'none'
@@ -594,7 +574,7 @@ const handleDownload = (file) => {
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
-    
+
     ElMessage.success('开始下载')
   } catch (error) {
     ElMessage.error('下载失败')
@@ -606,9 +586,9 @@ const handleDownload = (file) => {
 const isArchiveFile = (filename) => {
   if (!filename) return false
   const lower = filename.toLowerCase()
-  return lower.endsWith('.zip') || 
-         lower.endsWith('.tar.gz') || 
-         lower.endsWith('.tgz') || 
+  return lower.endsWith('.zip') ||
+         lower.endsWith('.tar.gz') ||
+         lower.endsWith('.tgz') ||
          lower.endsWith('.tar')
 }
 
@@ -637,9 +617,9 @@ const handleCompress = async (file) => {
       }
     )
     if (!format) return
-    
+
     const normalizedFormat = format.toLowerCase() === 'tgz' ? 'tar.gz' : format.toLowerCase()
-    
+
     const res = await filesApi.compressDirectory(
       file.path,
       normalizedFormat,
@@ -679,7 +659,7 @@ const handleExtract = async (file) => {
         cancelButtonText: '取 消'
       }
     )
-    
+
     const res = await filesApi.extractArchive(
       file.path,
       extractTo || undefined,
@@ -755,24 +735,11 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .path-info {
   margin: 12px 0;
   padding: 12px;
-  background-color: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  background-color: var(--muted);
+  border: 1px solid var(--border);
   border-radius: 6px;
   display: flex;
   flex-direction: column;
@@ -789,12 +756,12 @@ onMounted(async () => {
 }
 
 .path-label {
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   flex-shrink: 0;
 }
 
 .path-value {
-  color: var(--text-primary);
+  color: var(--foreground);
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
   word-break: break-all;
   flex: 1;
@@ -810,7 +777,7 @@ onMounted(async () => {
 
 .file-name.is-dir {
   cursor: pointer;
-  color: var(--nginx-green);
+  color: var(--primary);
 }
 
 .file-name-text {
@@ -839,25 +806,11 @@ onMounted(async () => {
 .edit-file-path {
   margin-bottom: 8px;
   font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.version-info {
-  margin-bottom: 16px;
-}
-
-.running-badge {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--nginx-green);
+  color: var(--muted-foreground);
 }
 
 .edit-dialog {
   max-height: 85vh;
 }
 
-.edit-dialog .ui-dialog__body {
-  max-height: 60vh;
-  overflow: auto;
-}
 </style>

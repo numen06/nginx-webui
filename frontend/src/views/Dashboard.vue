@@ -4,6 +4,9 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  ChartPie,
+  ChevronRight,
+  Cpu,
   Database,
   HardDrive,
   Network,
@@ -106,80 +109,100 @@ const successRate = computed(() => summary.value.total_requests
   ? (summary.value.success_requests / summary.value.total_requests) * 100
   : 0)
 
-const hasTrendData = computed(() => trend.value.hours.length > 0 && trend.value.counts.length > 0)
-const hasStatusData = computed(() => Object.keys(statusDistribution.value).length > 0)
+const ranges = [
+  { value: 1, label: '1 小时' },
+  { value: 24, label: '24 小时' },
+  { value: 168, label: '7 天' },
+] as const
 
+const engine = computed(() => 'engine' in nginxStatus.value && nginxStatus.value.engine === 'tengine' ? 'Tengine' : 'Nginx')
+const hasTrendData = computed(() => trend.value.hours.length > 0 && trend.value.counts.length > 0)
+const palette = getComputedStyle(document.documentElement)
+const color = (name: string) => palette.getPropertyValue('--' + name).trim()
+const tooltip = {
+  backgroundColor: color('popover'),
+  borderColor: color('input'),
+  textStyle: { color: color('foreground') },
+  confine: true,
+}
 const trendChartOption = computed(() => ({
-  animationDuration: 350,
-  tooltip: {
-    trigger: 'axis',
-    backgroundColor: '#111827',
-    borderColor: '#334155',
-    textStyle: { color: '#f8fafc' },
-  },
-  grid: { left: 16, right: 18, top: 18, bottom: 12, containLabel: true },
+  animationDuration: 300,
+  tooltip: { ...tooltip, trigger: 'axis' },
+  grid: { left: 4, right: 20, top: 15, bottom: 4, containLabel: true },
   xAxis: {
     type: 'category',
     boundaryGap: false,
     data: trend.value.hours,
     axisLabel: {
-      color: '#94a3b8',
-      formatter: (value: string) => timeRange.value === 168 ? value.slice(5) : value.slice(11),
+      color: color('muted-foreground'), margin: 15, hideOverlap: true,
+      formatter: (value: string) => timeRange.value === 168 ? value.slice(5, 16) : value.slice(-5),
     },
-    axisLine: { lineStyle: { color: '#334155' } },
+    axisTick: { show: false },
+    axisLine: { lineStyle: { color: color('border') } },
   },
   yAxis: {
     type: 'value',
     minInterval: 1,
-    axisLabel: { color: '#94a3b8' },
-    splitLine: { lineStyle: { color: '#1f2937' } },
+    axisLabel: { color: color('muted-foreground'), formatter: compactNumber },
+    splitLine: { lineStyle: { color: color('border'), type: 'dashed' } },
   },
   series: [{
     name: '请求数',
     type: 'line',
-    smooth: true,
+    smooth: 0.25,
+    showSymbol: trend.value.counts.length < 3,
     symbol: 'circle',
-    symbolSize: 6,
+    symbolSize: 7,
     data: trend.value.counts,
-    lineStyle: { color: '#16a34a', width: 2 },
-    itemStyle: { color: '#22c55e' },
-    areaStyle: { color: 'rgba(34, 197, 94, 0.12)' },
+    lineStyle: { width: 2.5 },
+    itemStyle: { color: color('primary') },
+    areaStyle: {
+      color: {
+        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: color('primary') + '66' }, { offset: 1, color: color('primary') + '02' }],
+      },
+    },
   }],
 }))
 
-const statusChartOption = computed(() => {
-  const colors: Record<string, string> = {
-    '2': '#22c55e',
-    '3': '#3b82f6',
-    '4': '#f59e0b',
-    '5': '#ef4444',
-  }
-  const data = Object.entries(statusDistribution.value)
+const statusItems = computed(() => {
+  const colors: Record<string, string> = { '2': 'primary', '3': 'chart-2', '4': 'chart-3', '5': 'chart-5' }
+  return Object.entries(statusDistribution.value)
+    .filter(([, count]) => count > 0)
     .map(([code, count]) => ({
-      name: `HTTP ${code}`,
+      name: 'HTTP ' + code,
       value: Number(count),
-      itemStyle: { color: colors[code.charAt(0)] || '#64748b' },
+      itemStyle: { color: color(colors[code[0]] || 'chart-4') },
     }))
     .sort((a, b) => b.value - a.value)
+})
 
-  return {
-    tooltip: {
-      trigger: 'item',
-      formatter: '{b}<br/>{c} 次（{d}%）',
-      backgroundColor: '#111827',
-      borderColor: '#334155',
-      textStyle: { color: '#f8fafc' },
-    },
-    legend: { bottom: 0, textStyle: { color: '#94a3b8' } },
-    series: [{
-      type: 'pie',
-      radius: ['48%', '72%'],
-      center: ['50%', '43%'],
-      label: { show: false },
-      emphasis: { label: { show: true, color: '#f8fafc', formatter: '{b}\n{c}' } },
-      data,
-    }],
-  }
+const statusTotal = computed(() => statusItems.value.reduce((sum, item) => sum + item.value, 0))
+const statusChartOption = computed(() => ({
+  tooltip: { ...tooltip, trigger: 'item', formatter: '{b}<br/>{c} 次（{d}%）' },
+  series: [{
+    type: 'pie',
+    radius: ['73%', '92%'],
+    label: { show: false },
+    itemStyle: { borderWidth: 2, borderColor: color('card'), borderRadius: 4 },
+    data: statusItems.value,
+  }],
+}))
+
+const metrics = computed(() => [
+  { label: '总请求数', value: summary.value.total_requests, note: ranges.find(r => r.value === timeRange.value)?.label + '内', icon: Activity, tone: 'text-blue-400 bg-blue-400/10' },
+  { label: '成功请求', value: summary.value.success_requests, note: '成功率 ' + successRate.value.toFixed(1) + '%', icon: ShieldCheck, tone: 'text-primary bg-primary/10' },
+  { label: '错误请求', value: summary.value.error_requests, note: '错误率 ' + summary.value.error_rate.toFixed(1) + '%', icon: TriangleAlert, tone: 'text-amber-400 bg-amber-400/10' },
+  { label: '攻击检测', value: summary.value.attack_count, note: '错误日志 ' + compactNumber(summary.value.error_log_count), icon: ScanSearch, tone: 'text-rose-400 bg-rose-400/10' },
+])
+
+const usage = computed(() => {
+  const { cpu, memory, disk } = resources.value
+  return [
+    { label: 'CPU 使用率', icon: Cpu, percent: cpu.percent, detail: cpu.count?.logical ? cpu.count.logical + ' 个逻辑核心' : '—' },
+    { label: '内存使用', icon: Database, percent: memory.percent, detail: formatFileSize(memory.used) + ' / ' + formatFileSize(memory.total) },
+    { label: '磁盘使用', icon: HardDrive, percent: disk.root?.percent, detail: formatFileSize(disk.root?.used) + ' / ' + formatFileSize(disk.root?.total) },
+  ]
 })
 
 function compactNumber(value: number | null | undefined): string {
@@ -199,7 +222,9 @@ async function loadStatusAndResources() {
 
   if (statusResult.status === 'fulfilled') nginxStatus.value = statusResult.value
   if (taskResult.status === 'fulfilled' && taskResult.value.success) taskStatus.value = taskResult.value
-  if (resourcesResult.status === 'fulfilled' && resourcesResult.value.success) resources.value = resourcesResult.value
+  if (resourcesResult.status === 'fulfilled' && resourcesResult.value.success) {
+    resources.value = { ...EMPTY_RESOURCES, ...resourcesResult.value }
+  }
 
   const failures = [statusResult, taskResult, resourcesResult].filter(result => result.status === 'rejected')
   if (failures.length === 3) throw (failures[0] as PromiseRejectedResult).reason
@@ -221,15 +246,15 @@ async function loadStatistics() {
     summary.value = summaryResult.status === 'fulfilled' && summaryResult.value.success
       ? summaryResult.value.summary || { ...EMPTY_SUMMARY }
       : { ...EMPTY_SUMMARY }
-    trend.value = trendResult.status === 'fulfilled'
+    trend.value = trendResult.status === 'fulfilled' && trendResult.value.hourly_trend
       ? trendResult.value.hourly_trend
       : { hours: [], counts: [] }
-    statusDistribution.value = statusResult.status === 'fulfilled'
+    statusDistribution.value = statusResult.status === 'fulfilled' && statusResult.value.status_distribution
       ? statusResult.value.status_distribution
       : {}
-    topIps.value = ipsResult.status === 'fulfilled' ? ipsResult.value.top_ips : []
-    topPaths.value = pathsResult.status === 'fulfilled' ? pathsResult.value.top_paths : []
-    attacks.value = attacksResult.status === 'fulfilled' ? attacksResult.value.attacks : []
+    topIps.value = ipsResult.status === 'fulfilled' ? ipsResult.value.top_ips ?? [] : []
+    topPaths.value = pathsResult.status === 'fulfilled' ? pathsResult.value.top_paths ?? [] : []
+    attacks.value = attacksResult.status === 'fulfilled' ? attacksResult.value.attacks ?? [] : []
   } finally {
     statisticsLoading.value = false
   }
@@ -253,7 +278,7 @@ async function refreshAll(showFeedback = false) {
 }
 
 async function changeRange(range: TimeRange) {
-  if (timeRange.value === range) return
+  if (statisticsLoading.value || timeRange.value === range) return
   timeRange.value = range
   await loadStatistics()
   lastUpdatedAt.value = new Date()
@@ -287,12 +312,18 @@ async function triggerAnalyze(full: boolean) {
   }
 }
 
+function refreshWhenVisible() {
+  if (!document.hidden) void refreshAll()
+}
+
 onMounted(() => {
   void refreshAll()
-  refreshTimer = setInterval(() => void refreshAll(), 30_000)
+  document.addEventListener('visibilitychange', refreshWhenVisible)
+  refreshTimer = setInterval(refreshWhenVisible, 30_000)
 })
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', refreshWhenVisible)
   if (refreshTimer) clearInterval(refreshTimer)
   if (analyzeTimer) clearTimeout(analyzeTimer)
 })
@@ -300,136 +331,138 @@ onUnmounted(() => {
 
 <template>
   <div class="page-shell">
-    <div class="page-heading gap-4">
-      <div>
+    <div class="page-heading">
+      <div class="flex flex-wrap items-center gap-3">
         <h2 class="page-title">仪表盘</h2>
-        <p class="page-description">
-          引擎运行状态、访问统计和主机资源概览
-          <span v-if="lastUpdatedAt"> · 更新于 {{ formatDateTime(lastUpdatedAt) }}</span>
-        </p>
+        <span class="text-xs text-muted-foreground" v-if="lastUpdatedAt">更新于 {{ formatDateTime(lastUpdatedAt).slice(-8) }}</span>
       </div>
       <div class="toolbar">
-        <Button variant="secondary" :disabled="refreshing" @click="refreshAll(true)">
-          <RefreshCw :class="['size-4', { 'animate-spin': refreshing }]" />刷新
-        </Button>
-        <Button variant="outline" :disabled="taskStatus.is_running" @click="triggerAnalyze(false)">
-          <ScanSearch class="size-4" />增量分析
-        </Button>
-        <Button :disabled="taskStatus.is_running" @click="triggerAnalyze(true)">
-          <BarChart3 class="size-4" />全量分析
+        <div class="flex rounded-lg border bg-card p-0.5" role="group" aria-label="统计时间范围">
+          <Button v-for="range in ranges" :key="range.value" size="sm" variant="ghost"
+            class="h-7 text-xs text-muted-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary"
+            :aria-pressed="timeRange === range.value" :disabled="statisticsLoading" @click="changeRange(range.value)">
+            {{ range.label }}
+          </Button>
+        </div>
+        <Button variant="outline" size="icon" :disabled="refreshing || statisticsLoading" @click="refreshAll(true)" aria-label="刷新" title="刷新">
+          <RefreshCw :class="{ 'animate-spin': refreshing }" />
         </Button>
       </div>
     </div>
 
-    <div v-if="pageError" class="flex items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-red-200">
-      <TriangleAlert class="mt-0.5 size-4 shrink-0" />
-      <div><div class="font-medium">部分数据加载失败</div><div class="mt-1 text-red-200/80">{{ pageError }}</div></div>
+    <div v-if="pageError" role="alert" class="flex items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-rose-200">
+      <TriangleAlert class="size-4 shrink-0" />{{ pageError }}
+    </div>
+
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+      <template v-if="loading">
+        <Skeleton v-for="n in 4" :key="n" class="h-32 rounded-xl" />
+      </template>
+      <Card v-else v-for="metric in metrics" :key="metric.label" class="relative gap-0 p-4 sm:p-5">
+        <div class="flex items-center justify-between gap-1 text-[13px] text-secondary-foreground">
+          <span>{{ metric.label }}</span>
+          <span :class="['grid size-7 place-items-center rounded-lg sm:size-8', metric.tone]"><component :is="metric.icon" class="size-4" /></span>
+        </div>
+        <div class="mt-1 text-xl font-semibold tracking-tight sm:text-[27px]" :title="metric.value.toLocaleString()">{{ compactNumber(metric.value) }}</div>
+        <div class="mt-2 text-xs text-muted-foreground">{{ metric.note }}</div>
+      </Card>
+    </div>
+
+    <div class="grid gap-4 xl:grid-cols-[1.7fr_1fr]">
+      <Card class="min-w-0 gap-3">
+        <CardHeader class="flex items-center justify-between">
+          <CardTitle class="text-base">访问趋势</CardTitle>
+          <span class="flex items-center gap-2 text-xs text-muted-foreground"><span class="h-0.5 w-4 bg-primary" />请求数</span>
+        </CardHeader>
+        <CardContent>
+          <Skeleton v-if="statisticsLoading && !hasTrendData" class="h-56" />
+          <v-chart v-else-if="hasTrendData" class="h-56! w-full" :option="trendChartOption" autoresize />
+          <div v-else class="grid h-56 place-content-center justify-items-center gap-3 text-sm text-muted-foreground">
+            <BarChart3 class="size-8 opacity-60" />暂无趋势数据，请先执行分析
+          </div>
+        </CardContent>
+      </Card>
+      <Card class="min-w-0 gap-3">
+        <CardHeader><CardTitle class="text-base">状态码分布</CardTitle></CardHeader>
+        <CardContent>
+          <Skeleton v-if="statisticsLoading && !statusItems.length" class="h-56" />
+          <div v-else-if="statusItems.length" class="flex min-h-56 flex-wrap items-center justify-evenly gap-3">
+            <div class="relative size-40">
+              <v-chart class="size-full" :option="statusChartOption" autoresize />
+              <div class="pointer-events-none absolute inset-0 grid place-content-center text-center">
+                <strong class="text-xl">{{ compactNumber(statusTotal) }}</strong>
+                <span class="text-xs text-muted-foreground">请求数</span>
+              </div>
+            </div>
+            <ul class="max-h-56 min-w-32 flex-1 space-y-3 overflow-auto text-xs">
+              <li v-for="item in statusItems" :key="item.name" class="flex items-center gap-2" :title="item.value + ' 次'">
+                <span class="size-2 shrink-0 rounded-full" :style="{ background: item.itemStyle.color }" />
+                <span class="text-secondary-foreground">{{ item.name }}</span>
+                <span class="ml-auto font-medium">{{ (item.value * 100 / statusTotal).toFixed(1) }}%</span>
+              </li>
+            </ul>
+          </div>
+          <div v-else class="grid h-56 place-content-center justify-items-center gap-3 text-sm text-muted-foreground">
+            <ChartPie class="size-8 opacity-60" />暂无状态码数据
+          </div>
+        </CardContent>
+      </Card>
     </div>
 
     <Card class="gap-0 py-0">
-      <CardHeader class="border-b p-4 md:p-5">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle class="flex items-center gap-2 text-base"><Server class="size-4 text-primary" />{{ nginxStatus.engine === 'tengine' ? 'Tengine' : 'Nginx' }} 运行状态</CardTitle>
-            <CardDescription class="mt-1">当前生产实例与统计分析任务</CardDescription>
-          </div>
-          <div class="flex items-center gap-2">
-            <Badge :variant="nginxStatus.running ? 'default' : 'destructive'">
-              <span :class="['mr-1.5 size-1.5 rounded-full', nginxStatus.running ? 'bg-emerald-200' : 'bg-red-200']" />
-              {{ nginxStatus.running ? '运行中' : '已停止' }}
-            </Badge>
-            <Badge :variant="analysisState.variant">分析：{{ analysisState.text }}</Badge>
-          </div>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-3 border-b p-4 sm:px-5">
+        <h3 class="flex items-center gap-2 text-base font-semibold"><Server class="size-4 text-primary" />{{ engine }} 运行状态</h3>
+        <span class="flex items-center gap-2 text-xs" :class="nginxStatus.running ? 'text-primary' : 'text-rose-400'">
+          <span class="size-2 rounded-full bg-current" />{{ nginxStatus.running ? '运行中' : '已停止' }}
+        </span>
+        <span class="text-xs text-muted-foreground">版本 {{ nginxStatus.version || '—' }}</span>
+        <span class="text-xs text-muted-foreground">运行时间 {{ nginxStatus.uptime || '—' }}</span>
+        <div class="toolbar sm:ml-auto">
+          <Button size="sm" variant="outline" :disabled="taskStatus.is_running" @click="triggerAnalyze(false)">
+            <ScanSearch />增量分析
+          </Button>
+          <Button size="sm" :disabled="taskStatus.is_running" @click="triggerAnalyze(true)">
+            <BarChart3 />全量分析
+          </Button>
         </div>
-      </CardHeader>
-      <CardContent class="grid grid-cols-2 gap-px overflow-hidden p-0 xl:grid-cols-4">
-        <div v-for="item in [
-          ['进程 ID', nginxStatus.pid || '—'],
-          ['当前版本', nginxStatus.version || '未知'],
-          ['运行目录', nginxStatus.directory || '—'],
-          ['运行时间', nginxStatus.uptime || '—'],
-          ['已分析行数', taskStatus.analyzed_lines ? compactNumber(taskStatus.analyzed_lines) : '—'],
-          ['上次分析', taskStatus.last_analysis_time ? formatDateTime(taskStatus.last_analysis_time) : '—'],
-          ['上次耗时', taskStatus.last_duration_seconds ? `${taskStatus.last_duration_seconds.toFixed(1)} 秒` : '—'],
-          ['任务来源', taskStatus.last_trigger || '—'],
-        ]" :key="String(item[0])" class="min-w-0 border-b border-r p-4 last:border-b-0">
-          <div class="text-xs text-muted-foreground">{{ item[0] }}</div>
-          <div class="mt-1 truncate text-sm font-medium" :title="String(item[1])">{{ item[1] }}</div>
-        </div>
-      </CardContent>
-    </Card>
-
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <template v-if="loading">
-        <Skeleton v-for="index in 4" :key="index" class="h-28 rounded-xl" />
-      </template>
-      <template v-else>
-        <Card v-for="metric in [
-          { label: '总请求数', value: compactNumber(summary.total_requests), note: `${timeRange} 小时`, icon: Activity, tone: 'text-primary bg-primary/10' },
-          { label: '成功请求', value: compactNumber(summary.success_requests), note: `成功率 ${successRate.toFixed(1)}%`, icon: ShieldCheck, tone: 'text-emerald-400 bg-emerald-500/10' },
-          { label: '错误请求', value: compactNumber(summary.error_requests), note: `错误率 ${summary.error_rate.toFixed(1)}%`, icon: AlertTriangle, tone: 'text-amber-400 bg-amber-500/10' },
-          { label: '攻击检测', value: compactNumber(summary.attack_count), note: `错误日志 ${compactNumber(summary.error_log_count)}`, icon: ScanSearch, tone: 'text-red-400 bg-red-500/10' },
-        ]" :key="metric.label" class="gap-0 py-0">
-          <CardContent class="flex items-start justify-between p-5">
-            <div><div class="text-sm text-muted-foreground">{{ metric.label }}</div><div class="mt-2 text-2xl font-semibold tracking-tight">{{ metric.value }}</div><div class="mt-1 text-xs text-muted-foreground">{{ metric.note }}</div></div>
-            <span :class="['grid size-9 place-items-center rounded-lg', metric.tone]"><component :is="metric.icon" class="size-4" /></span>
-          </CardContent>
-        </Card>
-      </template>
-    </div>
-
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Card class="gap-0 py-0">
-        <CardContent class="space-y-4 p-5">
-          <div class="flex items-center justify-between"><div><div class="text-sm text-muted-foreground">CPU 使用率</div><div class="mt-1 text-xl font-semibold">{{ percent(resources.cpu.percent).toFixed(1) }}%</div></div><Activity class="size-5 text-primary" /></div>
-          <Progress :model-value="percent(resources.cpu.percent)" /><div class="text-xs text-muted-foreground">{{ resources.cpu.count?.logical || 0 }} 个逻辑核心</div>
-        </CardContent>
-      </Card>
-      <Card class="gap-0 py-0">
-        <CardContent class="space-y-4 p-5">
-          <div class="flex items-center justify-between"><div><div class="text-sm text-muted-foreground">内存使用</div><div class="mt-1 text-xl font-semibold">{{ formatFileSize(resources.memory.used) }}</div></div><Database class="size-5 text-primary" /></div>
-          <Progress :model-value="percent(resources.memory.percent)" /><div class="text-xs text-muted-foreground">{{ percent(resources.memory.percent).toFixed(1) }}% / {{ formatFileSize(resources.memory.total) }}</div>
-        </CardContent>
-      </Card>
-      <Card class="gap-0 py-0">
-        <CardContent class="space-y-4 p-5">
-          <div class="flex items-center justify-between"><div><div class="text-sm text-muted-foreground">磁盘使用</div><div class="mt-1 text-xl font-semibold">{{ percent(resources.disk.root?.percent).toFixed(1) }}%</div></div><HardDrive class="size-5 text-primary" /></div>
-          <Progress :model-value="percent(resources.disk.root?.percent)" /><div class="text-xs text-muted-foreground">{{ formatFileSize(resources.disk.root?.used) }} / {{ formatFileSize(resources.disk.root?.total) }}</div>
-        </CardContent>
-      </Card>
-      <Card class="gap-0 py-0">
-        <CardContent class="space-y-4 p-5">
-          <div class="flex items-center justify-between"><div><div class="text-sm text-muted-foreground">网络连接</div><div class="mt-1 text-xl font-semibold">{{ compactNumber(resources.network.connections) }}</div></div><Network class="size-5 text-primary" /></div>
-          <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground"><span>上传 {{ formatFileSize(resources.network.bytes_sent) }}</span><span>下载 {{ formatFileSize(resources.network.bytes_recv) }}</span></div>
-        </CardContent>
-      </Card>
-    </div>
-
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 class="text-base font-medium">访问统计</h3><p class="text-sm text-muted-foreground">切换时间范围会同步刷新所有统计区域。</p></div>
-      <div class="inline-flex rounded-lg border bg-muted/40 p-1">
-        <Button v-for="option in [{ value: 1, label: '1 小时' }, { value: 24, label: '24 小时' }, { value: 168, label: '7 天' }]" :key="option.value" size="sm" :variant="timeRange === option.value ? 'secondary' : 'ghost'" @click="changeRange(option.value as TimeRange)">{{ option.label }}</Button>
       </div>
-    </div>
-
-    <div class="grid gap-4 xl:grid-cols-3">
-      <Card class="xl:col-span-2">
-        <CardHeader class="pb-2"><CardTitle class="text-base">访问趋势</CardTitle><CardDescription>所选时间范围内的请求变化</CardDescription></CardHeader>
-        <CardContent>
-          <Skeleton v-if="statisticsLoading" class="h-72 w-full" />
-          <v-chart v-else-if="hasTrendData" class="h-72 w-full" :option="trendChartOption" autoresize />
-          <div v-else class="grid h-72 place-items-center text-sm text-muted-foreground">暂无趋势数据，请先执行分析</div>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader class="pb-2"><CardTitle class="text-base">状态码分布</CardTitle><CardDescription>HTTP 响应状态构成</CardDescription></CardHeader>
-        <CardContent>
-          <Skeleton v-if="statisticsLoading" class="h-72 w-full" />
-          <v-chart v-else-if="hasStatusData" class="h-72 w-full" :option="statusChartOption" autoresize />
-          <div v-else class="grid h-72 place-items-center text-sm text-muted-foreground">暂无状态码数据</div>
-        </CardContent>
-      </Card>
-    </div>
+      <div class="grid grid-cols-2 gap-y-6 px-1 py-5 lg:grid-cols-4">
+        <div v-for="item in usage" :key="item.label" class="space-y-3 px-3 sm:px-5 lg:border-r">
+          <div class="flex flex-wrap items-center gap-1.5 text-xs text-secondary-foreground">
+            <component :is="item.icon" class="size-4 text-muted-foreground" />{{ item.label }}
+            <span class="ml-auto text-sm font-medium text-foreground">{{ item.percent == null ? '—' : percent(item.percent).toFixed(1) + '%' }}</span>
+          </div>
+          <Progress :model-value="percent(item.percent)" :aria-label="item.label" class="h-1.5 bg-secondary" />
+          <div class="text-xs text-muted-foreground">{{ item.percent == null ? '—' : item.detail }}</div>
+        </div>
+        <div class="space-y-2 px-3 sm:px-5">
+          <div class="flex items-center gap-1.5 text-xs text-secondary-foreground"><Network class="size-4 text-muted-foreground" />网络连接</div>
+          <div class="text-lg font-semibold leading-5">{{ resources.network.connections == null ? '—' : compactNumber(resources.network.connections) }}</div>
+          <div class="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            <span>上传 {{ formatFileSize(resources.network.bytes_sent) }}</span><span>下载 {{ formatFileSize(resources.network.bytes_recv) }}</span>
+          </div>
+        </div>
+      </div>
+      <details class="group border-t px-5">
+        <summary class="flex list-none items-center gap-2 py-3 text-xs text-muted-foreground hover:text-foreground">
+          <ChevronRight class="size-4 group-open:rotate-90" />进程与分析详情
+          <Badge :variant="analysisState.variant">分析{{ analysisState.text }}</Badge>
+        </summary>
+        <dl class="grid gap-4 pb-5 sm:grid-cols-3">
+          <div v-for="item in [
+            ['进程 ID', nginxStatus.pid ?? '—'],
+            ['运行目录', nginxStatus.directory || '—'],
+            ['已分析行数', taskStatus.analyzed_lines == null ? '—' : compactNumber(taskStatus.analyzed_lines)],
+            ['上次分析', taskStatus.last_analysis_time ? formatDateTime(taskStatus.last_analysis_time) : '—'],
+            ['上次耗时', taskStatus.last_duration_seconds == null ? '—' : taskStatus.last_duration_seconds.toFixed(1) + ' 秒'],
+            ['任务来源', taskStatus.last_trigger || '—'],
+          ]" :key="String(item[0])">
+            <dt class="text-xs text-muted-foreground">{{ item[0] }}</dt>
+            <dd class="mt-1 break-all">{{ item[1] }}</dd>
+          </div>
+        </dl>
+      </details>
+    </Card>
 
     <div class="grid gap-4 xl:grid-cols-2">
       <Card>

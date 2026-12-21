@@ -2,8 +2,10 @@
 FastAPI 应用主入口
 """
 
+import hashlib
 import os
 import shutil
+import tempfile
 import threading
 import asyncio
 from pathlib import Path
@@ -36,6 +38,7 @@ from app.routers import (
     files,
     audit,
     certificates,
+    aliyun_dns_records,
     nginx_manager,
     users,
     git,
@@ -86,6 +89,7 @@ app.include_router(logs.router)
 app.include_router(files.router)
 app.include_router(audit.router)
 app.include_router(certificates.router)
+app.include_router(aliyun_dns_records.router)
 app.include_router(nginx_manager.router)
 app.include_router(users.router)
 app.include_router(git.router)
@@ -96,7 +100,6 @@ app.include_router(system.router)
 
 def _register_builtin_source(default_tar: Path, version: str):
     """Register a bundled archive without exposing a partially copied file."""
-    import tempfile
     from app.routers.nginx_manager import _get_source_tar_path, _ensure_nginx_dirs
 
     _ensure_nginx_dirs()
@@ -119,12 +122,53 @@ def _register_builtin_source(default_tar: Path, version: str):
             pending.unlink(missing_ok=True)
 
 
+_PREBUILT_ROOT = Path("/opt/engines")
+
+
+def _prepare_builtin_engine(archive: Path, version: str) -> bool:
+    """Install a matching prebuild without replacing persistent configuration."""
+    target = _get_install_path(version)
+    if target.is_symlink() or (target.exists() and any(target.iterdir())):
+        logging.warning("[startup] 已有版本目录，跳过自动安装 %s", target)
+        return False
+
+    if not _PREBUILT_ROOT.is_dir():
+        # 源码运行环境保留原来的自动编译行为。
+        result = _compile_nginx_from_source(archive, version, None, None)
+        if not result.success:
+            logging.error("[startup] %s 编译失败: %s", version, result.message)
+        return result.success
+
+    try:
+        bundle = _PREBUILT_ROOT / version
+        expected = (_PREBUILT_ROOT / f"{version}.sha256").read_text().strip()
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != expected:
+            logging.warning("[startup] %s 源码与内置版本不同，请在引擎管理中手动编译", version)
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".builtin-") as tmp:
+            staged = Path(tmp) / version
+            shutil.copytree(bundle, staged)
+            if not os.access(_get_nginx_executable(staged), os.X_OK):
+                raise OSError("内置引擎不可执行")
+            nginx_manager._update_nginx_config_for_version(staged, version)
+            nginx_manager._write_version_metadata(staged, version)
+            staged.rename(target)
+        logging.info("[startup] 已安装预编译引擎 %s", version)
+        return True
+    except OSError as exc:
+        logging.error("[startup] %s 安装失败: %s", version, exc)
+        return False
+
+
 def _ensure_last_nginx_from_default_tar() -> None:
     """
     将镜像内置源码包登记到构建目录，确保它能出现在版本列表中。
 
-    若运行版目录 last 下尚无 nginx 可执行文件，则进一步自动编译该版本并同步到 last；
-    已有可用 last 时仅登记源码包，不替换当前运行版。
+    若运行版目录 last 下尚无 nginx 可执行文件，则进一步安装该版本并同步到 last；
+    已有可用 last 时仅准备可选的新版本，不替换当前运行版。
     """
     from app.routers.nginx_manager import (
         _infer_version_from_filename,
@@ -147,30 +191,16 @@ def _ensure_last_nginx_from_default_tar() -> None:
     if build_tar is None:
         return
 
-    # 已有可用发布版时只登记内置源码包，不自动编译或替换当前运行版。
-    # 这样升级镜像后，新内置版本会出现在管理列表中，由用户决定何时编译、发布。
+    # 已有 last 时也可离线使用新版内置引擎，但绝不自动替换当前发布版。
     last_path = _get_install_path("last")
-    last_exe = _get_nginx_executable(last_path)
-    if last_path.exists() and last_exe.exists():
+    has_last = _get_nginx_executable(last_path).is_file()
+    if has_last and not (_PREBUILT_ROOT / version).is_dir():
         return
-
-    install_path = _get_install_path(version)
-    exe = _get_nginx_executable(install_path)
-    if not (install_path.exists() and exe.exists()):
-        print(
-            f"检测到运行版 last 未就绪，正在从源码包自动编译 Nginx {version}（首次可能较慢）..."
-        )
-        logging.info("[startup] 自动编译 Nginx %s，源码包: %s", version, build_tar)
-        result = _compile_nginx_from_source(build_tar, version, None, None)
-        if not result.success:
-            print(f"✗ 自动编译 Nginx 失败: {result.message}")
-            if result.build_log_path:
-                print(f"   编译日志: {result.build_log_path}")
-            logging.error("[startup] 自动编译失败: %s", result.message)
-            return
-        print(f"✓ 自动编译完成: {result.message}")
-        if result.build_log_path:
-            print(f"   编译日志: {result.build_log_path}")
+    exe = _get_nginx_executable(_get_install_path(version))
+    if not exe.is_file() and not _prepare_builtin_engine(build_tar, version):
+        return
+    if has_last:
+        return
 
     up = _upgrade_to_production_version(version)
     if not up.get("success"):
@@ -198,9 +228,7 @@ def _ensure_tengine_from_default_tar() -> str | None:
         return version
     if build_tar is None:
         return None
-    result = _compile_nginx_from_source(build_tar, version, None, None)
-    if not result.success:
-        logging.error("[startup] 内置 Tengine 编译失败，可在引擎管理中重试: %s", result.message)
+    if not _prepare_builtin_engine(build_tar, version):
         return None
     logging.info("[startup] 内置 Tengine 已就绪: %s", version)
     return version if executable.is_file() else None
@@ -270,9 +298,9 @@ async def startup_event():
 
     # 自动启动nginx（如果有已安装的版本）
     try:
-        # 先登记镜像内置源码包；无 last 时再自动编译并同步到 last
+        # 先登记镜像内置源码包；无 last 时再安装并同步到 last
         _ensure_last_nginx_from_default_tar()
-        builtin_tengine = _ensure_tengine_from_default_tar()
+        _ensure_tengine_from_default_tar()
 
         # 检查是否有运行中的nginx
         active = get_active_version()
@@ -290,11 +318,7 @@ async def startup_event():
                     version_to_start = last_started
                     print(f"检测到最后执行的 Nginx 版本: {last_started}")
 
-            # 全新安装默认启动内置 Tengine，已有安装优先保留上次选择。
-            if version_to_start is None and builtin_tengine:
-                version_to_start = builtin_tengine
-
-            # 尝试启动发布版（last目录）
+            # 无已保存的选择时使用 Nginx 发布版。Tengine 仅由管理员显式切换。
             if version_to_start is None:
                 last_install_path = _get_install_path("last")
                 last_executable = _get_nginx_executable(last_install_path)
@@ -305,7 +329,7 @@ async def startup_event():
             # 3. 如果都没有，则启动最新版本（保持原有逻辑）
             if version_to_start is None:
                 all_versions = _list_all_versions()
-                compiled_versions = [v for v in all_versions if v.compiled and not v.prerelease]
+                compiled_versions = [v for v in all_versions if v.compiled and v.engine == "nginx" and not v.prerelease]
 
                 if compiled_versions:
                     # 按版本号排序，优先启动最新版本
@@ -332,76 +356,33 @@ async def startup_event():
         print(f"⚠ 自动启动 Nginx 时出错: {str(e)}")
         print("   应用将继续启动，您可以稍后手动启动 Nginx")
 
+    def analyze_incrementally(trigger):
+        try:
+            statistics.analyze_logs_simple(hours=1, full=False, trigger=trigger)
+        except Exception as exc:
+            logging.warning("增量分析失败 (%s): %s", trigger, exc)
+
     # 启动访问日志监听：基于 pyinotify 动态触发统计分析（替代原来的纯定时任务）
     try:
         access_log_path = Path(_resolve_access_log_path())
 
-        def _analyze_all_windows():
-            """当日志有新增内容时触发：按时间范围递进分析（5分钟 -> 1小时 -> 1天）"""
-            # 按时间范围递进分析：5分钟 -> 1小时 -> 1天
-            # 5分钟分析：读取日志文件
-            # 1小时分析：从5分钟缓存聚合
-            # 1天分析：从1小时缓存聚合（如果不存在则从5分钟缓存聚合）
-            # 7天和30天的数据从1天的数据中聚合，不需要单独分析
-
-            # V2版本：使用简化的analyze_logs_simple
-            try:
-                from app.routers.statistics_v2 import analyze_logs_simple
-
-                analyze_logs_simple(hours=1, full=False, trigger="watcher")
-                logging.info("✓ 统计分析完成（V2）")
-            except Exception as exc:
-                logging.warning("基于日志监听触发的分析失败: %s", exc)
-
-        # 防抖时间30秒，避免频繁触发
-        # 结合5分钟的兜底定时任务和10秒API间隔保护
         watcher = start_log_watcher(
-            access_log_path, _analyze_all_windows, debounce_seconds=30
+            access_log_path, lambda: analyze_incrementally("watcher"), debounce_seconds=30
         )
-        from app.routers.statistics_v2 import _state_manager
-
+        _state_manager.set_watcher_enabled(bool(watcher))
         if watcher:
-            state = _state_manager.get_state()
-            state["watcher_enabled"] = True
-            print(f"✓ 基于日志变化的统计分析监听已启用，文件: {access_log_path}")
+            logging.info("已启用访问日志监听: %s", access_log_path)
         else:
-            # watcher disabled
-            print(
-                "⚠ 未启用日志监听（可能非 Linux / 未安装 pyinotify / 日志文件不存在），"
-                "将依赖手动触发全量分析"
-            )
-    except Exception as e:
-        logging.warning(f"初始化日志监听失败，将依赖手动触发分析: {e}")
+            logging.warning("未启用日志监听，将使用定时增量分析")
+    except Exception as exc:
+        logging.warning("初始化日志监听失败: %s", exc)
 
-    # 兜底：每 5 分钟定时触发一次分析，防止极端情况下监听失效或长时间无请求却仍需刷新统计
     def fallback_analyzer():
         import time
 
-        # 重启后先等待一个周期（5分钟），再开始第一次分析
-        print("✓ 统计分析兜底定时任务已启动，将在 5 分钟后开始第一次分析")
-        time.sleep(300)  # 等待5分钟
-
         while True:
-            try:
-                # 按时间范围递进分析：5分钟 -> 1小时 -> 1天
-                # 5分钟分析：读取日志文件
-                # 1小时分析：从5分钟缓存聚合
-                # 1天分析：从1小时缓存聚合（如果不存在则从5分钟缓存聚合）
-                # 7天和30天的数据从1天的数据中聚合，不需要单独分析
-
-                # V2版本：使用简化的analyze_logs_simple
-                try:
-                    from app.routers.statistics_v2 import analyze_logs_simple
-
-                    analyze_logs_simple(hours=1, full=False, trigger="auto_fallback")
-                    logging.info("✓ 兜底定时分析完成（V2）")
-                except Exception as exc:
-                    logging.warning("兜底定时分析失败: %s", exc)
-            except Exception as exc:
-                logging.error("兜底定时分析线程异常: %s", exc)
-
-            # 每 5 分钟兜底一次
             time.sleep(300)
+            analyze_incrementally("auto_fallback")
 
     threading.Thread(target=fallback_analyzer, daemon=True).start()
 
@@ -804,6 +785,13 @@ async def startup_event():
     threading.Thread(target=cert_dns_auto_issue_scheduler, daemon=True).start()
 
 
+@app.get("/api/health", summary="健康检查")
+async def health_check():
+    """健康检查端点"""
+    config = get_config()
+    return {"status": "ok", "config_loaded": config is not None}
+
+
 # 挂载静态文件目录（前端打包文件）
 static_dir = Path(__file__).parent.parent / "static"
 if static_dir.exists():
@@ -844,13 +832,6 @@ if static_dir.exists():
 async def root():
     """API 根路径"""
     return {"message": "Nginx WebUI API"}
-
-
-@app.get("/api/health", summary="健康检查")
-async def health_check():
-    """健康检查端点"""
-    config = get_config()
-    return {"status": "ok", "config_loaded": config is not None}
 
 
 @app.exception_handler(RequestValidationError)

@@ -1,29 +1,24 @@
 <template>
-  <div class="dynamic-services-page page-shell">
+  <div class="page-shell">
+    <PageHeading title="动态服务" description="管理服务注册、上游实例与访问权限。">
+      <ui-button @click="loadAll" :loading="loading">
+        <ui-icon><RefreshRight /></ui-icon>
+        刷新
+      </ui-button>
+      <ui-button @click="openPreview">
+        <ui-icon><View /></ui-icon>
+        配置预览
+      </ui-button>
+      <ui-button @click="openSettingsDialog">
+        <ui-icon><Setting /></ui-icon>
+        注册设置
+      </ui-button>
+      <ui-button type="primary" @click="openCreateDialog">
+        <ui-icon><Plus /></ui-icon>
+        新增服务
+      </ui-button>
+    </PageHeading>
     <ui-card>
-      <template #header>
-        <div class="card-header">
-          <span>动态服务</span>
-          <div class="header-actions">
-            <ui-button @click="loadAll" :loading="loading">
-              <ui-icon><RefreshRight /></ui-icon>
-              <span class="btn-label">刷新</span>
-            </ui-button>
-            <ui-button @click="openPreview">
-              <ui-icon><View /></ui-icon>
-              <span class="btn-label">配置预览</span>
-            </ui-button>
-            <ui-button @click="openSettingsDialog">
-              <ui-icon><Setting /></ui-icon>
-              <span class="btn-label">注册设置</span>
-            </ui-button>
-            <ui-button type="primary" @click="openCreateDialog">
-              <ui-icon><Plus /></ui-icon>
-              <span class="btn-label">新增服务</span>
-            </ui-button>
-          </div>
-        </div>
-      </template>
 
       <ui-alert class="auth-alert" type="info" show-icon :closable="false">
         <template #title>注册鉴权</template>
@@ -128,7 +123,7 @@
         </ui-table-column>
         <ui-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
-            <div class="button-group">
+            <div class="toolbar">
               <ui-button link type="primary" @click="openEditDialog(row)">编辑</ui-button>
               <ui-button link type="danger" @click="deleteService(row)">删除</ui-button>
             </div>
@@ -213,6 +208,7 @@
 </template>
 
 <script setup lang="ts">
+import PageHeading from '@/components/app/PageHeading.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from '@/lib/feedback'
 import { Plus, RefreshRight, Setting, View } from '@/components/icons'
@@ -475,20 +471,6 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .auth-alert {
   margin-bottom: 16px;
 }
@@ -507,25 +489,25 @@ onMounted(loadAll)
 
 .instances-panel {
   padding: 12px 24px;
-  background: var(--bg-secondary);
+  background: var(--sidebar);
 }
 
 .instance-total {
   margin-left: 6px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
 }
 
 .form-tip {
   width: 100%;
   margin-top: 6px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.5;
 }
 
 .unit-label {
   margin-left: 8px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
   font-size: 13px;
 }
 
@@ -534,25 +516,10 @@ onMounted(loadAll)
   overflow: auto;
   padding: 16px;
   border-radius: 6px;
-  background: #1f2933;
-  color: #e5e7eb;
+  background: var(--background);
+  color: var(--foreground);
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
-}
-
-@media (max-width: 768px) {
-  .dynamic-services-page {
-    padding: 12px;
-  }
-
-  .card-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .header-actions {
-    width: 100%;
-  }
 }
 </style>

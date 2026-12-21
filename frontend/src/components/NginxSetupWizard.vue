@@ -456,23 +456,23 @@ const handleComplete = () => {
 
 .step-icon {
   font-size: 64px;
-  color: var(--ui-color-primary);
+  color: var(--primary);
   margin-bottom: 20px;
 }
 
 .success-icon {
-  color: var(--ui-color-success);
+  color: var(--chart-1);
 }
 
 .step-description h3 {
   font-size: 24px;
   margin: 20px 0 10px;
-  color: var(--ui-text-color-primary);
+  color: var(--foreground);
 }
 
 .step-description p {
   font-size: 14px;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
   line-height: 1.6;
 }
 
@@ -486,16 +486,12 @@ const handleComplete = () => {
 
 .progress-text {
   margin-top: 20px;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
 }
 
 .error-message {
   margin-top: 20px;
   text-align: center;
-}
-
-.error-message .ui-button {
-  margin-top: 10px;
 }
 
 .success-panel {

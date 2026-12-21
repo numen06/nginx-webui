@@ -1,305 +1,163 @@
 <template>
-  <div class="certificates-page page-shell">
-    <ui-card>
-      <template #header>
-        <div class="card-header">
-          <div>
-            <span class="card-title">证书管理</span>
-            <span class="card-subtitle">证书以域名为标识</span>
-          </div>
-          <div class="button-group">
-            <ui-button type="primary" @click="handleRequest">
-              <ui-icon><DocumentAdd /></ui-icon>
-              <span class="btn-label">申请证书</span>
-            </ui-button>
-            <ui-button type="cyan" @click="handleUpload">
-              <ui-icon><UploadFilled /></ui-icon>
-              <span class="btn-label">上传证书</span>
-            </ui-button>
-            <ui-tooltip content="从原环境导出证书后在此导入，并引导在本机申请 Let’s Encrypt 以启用自动续签" placement="bottom">
-              <ui-button type="success" plain @click="openMigrateWizard">
-                <ui-icon><Promotion /></ui-icon>
-                <span class="btn-label">迁移与自动续签</span>
-              </ui-button>
-            </ui-tooltip>
-            <ui-tooltip
-              content="执行 certbot 模拟续签（dry-run），检测本机是否具备自动续签条件，不会改动真实证书"
-              placement="bottom"
-            >
-              <ui-button
-                type="info"
-                plain
-                :loading="testingAutoRenewEnv"
-                @click="handleTestAutoRenewEnv"
-              >
-                <ui-icon><Operation /></ui-icon>
-                <span class="btn-label">测试自动续签环境</span>
-              </ui-button>
-            </ui-tooltip>
-            <ui-tooltip
-              content="取消当前挂起的 DNS 验证会话，释放 Certbot 占用"
-              placement="bottom"
-            >
-              <ui-button
-                type="warning"
-                plain
-                :loading="clearingCertbotSessions"
-                @click="handleClearCertbotSessions"
-              >
-                <ui-icon><CloseBold /></ui-icon>
-                <span class="btn-label">清理卡住任务</span>
-              </ui-button>
-            </ui-tooltip>
-          </div>
-        </div>
-      </template>
+  <div class="page-shell">
+    <PageHeading title="证书管理" description="申请、导入和续签域名证书。">
+      <ui-button type="primary" @click="handleRequest">
+        <ui-icon><DocumentAdd /></ui-icon>
+        申请证书
+      </ui-button>
+      <ui-button @click="handleUpload">
+        <ui-icon><UploadFilled /></ui-icon>
+        上传证书
+      </ui-button>
+      <ui-tooltip content="从原环境导出证书后在此导入，并引导在本机申请 Let’s Encrypt 以启用自动续签" placement="bottom">
+        <ui-button type="success" plain @click="openMigrateWizard">
+          <ui-icon><Promotion /></ui-icon>
+          迁移与自动续签
+        </ui-button>
+      </ui-tooltip>
+      <ui-tooltip
+        content="执行 certbot 模拟续签（dry-run），检测本机是否具备自动续签条件，不会改动真实证书"
+        placement="bottom"
+      >
+        <ui-button
+          type="info"
+          plain
+          :loading="testingAutoRenewEnv"
+          @click="handleTestAutoRenewEnv"
+        >
+          <ui-icon><Operation /></ui-icon>
+          测试自动续签环境
+        </ui-button>
+      </ui-tooltip>
+      <ui-tooltip
+        content="取消当前挂起的 DNS 验证会话，释放 Certbot 占用"
+        placement="bottom"
+      >
+        <ui-button
+          type="warning"
+          plain
+          :loading="clearingCertbotSessions"
+          @click="handleClearCertbotSessions"
+        >
+          <ui-icon><CloseBold /></ui-icon>
+          清理挂起任务
+        </ui-button>
+      </ui-tooltip>
+    </PageHeading>
 
-      <ui-collapse v-model="migrationGuideOpen" class="cert-migration-collapse">
-        <ui-collapse-item name="guide">
+    <details class="group rounded-xl border bg-card">
+      <summary class="flex list-none items-center gap-2 px-5 py-4 text-sm font-medium">
+        <BookOpen class="size-4 text-primary" />证书迁移与自动续签指南
+        <ChevronRight class="ml-auto size-4 text-muted-foreground group-open:rotate-90" />
+      </summary>
+      <div class="migration-guide-body px-5 pb-5">
+        <p class="migration-guide-lead">
+          一般<strong>不必迁移整包 Certbot</strong>：在原环境<strong>导出</strong>证书链与私钥（如 <code>fullchain.pem</code>、<code>privkey.pem</code>），到本页使用<strong>上传证书</strong>完成<strong>导入</strong>即可启用 HTTPS。
+        </p>
+        <ol class="migration-guide-steps">
+          <li>
+            <strong>导出</strong>：从原服务器 <code>/etc/letsencrypt/live/&lt;证书目录名&gt;/</code>（一般为 <code>fullchain.pem</code>、<code>privkey.pem</code>）或云厂商面板下载；若<strong>本机</strong>已挂载该目录，可在「<strong>迁移与自动续签</strong>」向导第一步<strong>一键导出 ZIP</strong>（固定扫描该目录，多本时默认第一本），带到另一台用「上传证书」导入。
+          </li>
+          <li>
+            <strong>导入</strong>：本页「上传证书」选择文件或压缩包，域名填实际证书域名。
+          </li>
+          <li>
+            <strong>若要本系统自动续签（Certbot）</strong>：仅导入 PEM 时，本机尚未登记这条证；需在本系统对同一域名再点<strong>「申请证书」</strong>走 Let’s Encrypt，签发成功后即可配合「自动续期」与定时任务。不重新申请则可在到期前<strong>再次导出 → 导入</strong>替换。
+          </li>
+          <li>
+            <strong>环境自检</strong>：「<strong>测试自动续签环境</strong>」检查本机 <code>certbot renew</code> 是否正常（不改动真实证书）。
+          </li>
+        </ol>
+        <ui-alert type="info" :closable="false" show-icon class="migration-guide-alert">
           <template #title>
-            <span class="migration-guide-title">导出证书 → 在本系统导入（与自动续签说明）</span>
-            <ui-tag size="small" type="info" class="migration-guide-tag">常见流程</ui-tag>
+            <span class="migration-alert-title">与「仅上传」的关系</span>
           </template>
-          <div class="migration-guide-body">
-            <p class="migration-guide-lead">
-              一般<strong>不必迁移整包 Certbot</strong>：在原环境<strong>导出</strong>证书链与私钥（如 <code>fullchain.pem</code>、<code>privkey.pem</code>），到本页使用<strong>上传证书</strong>完成<strong>导入</strong>即可启用 HTTPS。
-            </p>
-            <ol class="migration-guide-steps">
-              <li>
-                <strong>导出</strong>：从原服务器 <code>/etc/letsencrypt/live/&lt;证书目录名&gt;/</code>（一般为 <code>fullchain.pem</code>、<code>privkey.pem</code>）或云厂商面板下载；若<strong>本机</strong>已挂载该目录，可在「<strong>迁移与自动续签</strong>」向导第一步<strong>一键导出 ZIP</strong>（固定扫描该目录，多本时默认第一本），带到另一台用「上传证书」导入。
-              </li>
-              <li>
-                <strong>导入</strong>：本页「上传证书」选择文件或压缩包，域名填实际证书域名。
-              </li>
-              <li>
-                <strong>若要本系统自动续签（Certbot）</strong>：仅导入 PEM 时，本机尚未登记这条证；需在本系统对同一域名再点<strong>「申请证书」</strong>走 Let’s Encrypt，签发成功后即可配合「自动续期」与定时任务。不重新申请则可在到期前<strong>再次导出 → 导入</strong>替换。
-              </li>
-              <li>
-                <strong>环境自检</strong>：「<strong>测试自动续签环境</strong>」检查本机 <code>certbot renew</code> 是否正常（不改动真实证书）。
-              </li>
-            </ol>
-            <ui-alert type="info" :closable="false" show-icon class="migration-guide-alert">
-              <template #title>
-                <span class="migration-alert-title">与「仅上传」的关系</span>
-              </template>
-              <p class="migration-alert-text">
-                导出再导入与手动上传是同一类操作：都能立刻用起来；<strong>自动续签</strong>依赖本机 Certbot 已签发该域名，通常要在本系统<strong>申请证书</strong>一次，而不是只靠导入文件。
-              </p>
-            </ui-alert>
-            <p class="migration-guide-foot">
-              需要分步引导时，可直接使用上方「<strong>迁移与自动续签</strong>」按钮打开向导。可复制给客户的一段话与更多说明见
-              <code>docs/cert-migration.md</code>。
-            </p>
-          </div>
-        </ui-collapse-item>
-      </ui-collapse>
+          <p class="migration-alert-text">
+            导出再导入与手动上传是同一类操作：都能立刻用起来；<strong>自动续签</strong>依赖本机 Certbot 已签发该域名，通常要在本系统<strong>申请证书</strong>一次，而不是只靠导入文件。
+          </p>
+        </ui-alert>
+        <p class="migration-guide-foot">
+          需要分步引导时，可直接使用上方「<strong>迁移与自动续签</strong>」按钮打开向导。可复制给客户的一段话与更多说明见
+          <code>docs/cert-migration.md</code>。
+        </p>
+      </div>
+    </details>
 
-      <ui-table :data="certificateList" style="width: 100%">
-        <ui-table-column prop="domain" label="证书名称（域名）" width="200" fixed="left">
-          <template #default="scope">
-            <div class="domain-cell">
-              <ui-tag type="primary" size="small">{{ scope.row.domain }}</ui-tag>
-              <ui-tag
-                v-if="!isIssuedCert(scope.row)"
-                :type="certStatusType(scope.row.status)"
-                size="small"
-              >
-                {{ certStatusLabel(scope.row.status) }}
-              </ui-tag>
-            </div>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="证书路径 / 私钥路径" min-width="600">
-          <template #default="scope">
-            <div v-if="isIssuedCert(scope.row)" class="paths-cell">
-              <div class="path-item">
-                <span class="path-label">证书：</span>
-                <span class="path-text" :title="scope.row.cert_path || '-'">
-                  {{ scope.row.cert_path || '-' }}
-                </span>
-                <ui-tooltip content="复制证书路径" :show-after="200">
-                  <ui-button
-                    size="small"
-                    text
-                    :icon="CopyDocument"
-                    :disabled="!scope.row.cert_path"
-                    @click="handleCopy(scope.row.cert_path)"
-                  />
-                </ui-tooltip>
-              </div>
-              <div class="path-item">
-                <span class="path-label">私钥：</span>
-                <span class="path-text" :title="scope.row.key_path || '-'">
-                  {{ scope.row.key_path || '-' }}
-                </span>
-                <ui-tooltip content="复制私钥路径" :show-after="200">
-                  <ui-button
-                    size="small"
-                    text
-                    :icon="CopyDocument"
-                    :disabled="!scope.row.key_path"
-                    @click="handleCopy(scope.row.key_path)"
-                  />
-                </ui-tooltip>
-              </div>
-              <div class="path-item">
-                <span class="path-label">PEM：</span>
-                <span
-                  class="path-text"
-                  :title="scope.row.pem_path || '-'"
-                >
-                  {{ scope.row.pem_path || '-' }}
-                </span>
-                <ui-tooltip content="复制证书链 PEM 路径（与 .crt 同内容，常用作 ssl_certificate）" :show-after="200">
-                  <ui-button
-                    size="small"
-                    text
-                    :icon="CopyDocument"
-                    :disabled="!scope.row.pem_path"
-                    @click="handleCopy(scope.row.pem_path)"
-                  />
-                </ui-tooltip>
-              </div>
-            </div>
-            <div v-else class="paths-cell">
-              <div class="path-item">
-                <span class="path-label">DNS：</span>
-                <span class="path-text" :title="scope.row.dns_record_name || '-'">
-                  {{ scope.row.dns_record_name || '-' }}
-                </span>
-                <ui-tooltip content="复制 TXT 记录名" :show-after="200">
-                  <ui-button
-                    size="small"
-                    text
-                    :icon="CopyDocument"
-                    :disabled="!scope.row.dns_record_name"
-                    @click="handleCopy(scope.row.dns_record_name)"
-                  />
-                </ui-tooltip>
-              </div>
-              <div class="path-item">
-                <span class="path-label">TXT：</span>
-                <span class="path-text" :title="scope.row.dns_record_value || '-'">
-                  {{ scope.row.dns_record_value || '-' }}
-                </span>
-                <ui-tooltip content="复制 TXT 记录值" :show-after="200">
-                  <ui-button
-                    size="small"
-                    text
-                    :icon="CopyDocument"
-                    :disabled="!scope.row.dns_record_value"
-                    @click="handleCopy(scope.row.dns_record_value)"
-                  />
-                </ui-tooltip>
-              </div>
-              <div v-if="scope.row.issue_error || scope.row.issue_output" class="path-item">
-                <span class="path-label">进度：</span>
-                <span class="path-text" :title="scope.row.issue_error || scope.row.issue_output">
-                  {{ scope.row.issue_error || scope.row.issue_output }}
-                </span>
-              </div>
-            </div>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="状态" width="120" align="center">
-          <template #default="scope">
-            <ui-tag :type="certStatusType(scope.row.status)" size="small">
-              {{ certStatusLabel(scope.row.status) }}
-            </ui-tag>
-          </template>
-        </ui-table-column>
-        <ui-table-column prop="valid_to" label="过期时间" width="180" align="center">
-          <template #default="scope">
-            <div class="expiry-cell">
-              <span :class="{ 'expiring-soon': scope.row.days_until_expiry !== null && scope.row.days_until_expiry <= 30 && scope.row.days_until_expiry > 0, 'expired': scope.row.days_until_expiry !== null && scope.row.days_until_expiry <= 0 }">
-                {{ formatDateTime(scope.row.valid_to) || '-' }}
+    <section class="min-w-0 overflow-hidden rounded-xl border bg-card">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:px-5">
+        <h3 class="flex items-center gap-2 font-medium">域名证书 <Badge variant="secondary">{{ filteredCertificates.length }}</Badge></h3>
+        <div class="relative w-full sm:w-64">
+          <Search class="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input v-model="keyword" class="pl-9" type="search" placeholder="搜索域名" aria-label="搜索域名" />
+        </div>
+      </div>
+      <div class="divide-y">
+        <article v-for="cert in filteredCertificates" :key="cert.id ?? cert.domain" class="p-4 sm:px-5">
+          <div class="grid items-center gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_8rem_auto]">
+            <div class="flex min-w-0 items-center gap-3">
+              <span class="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-secondary-foreground">
+                <ShieldCheck v-if="isIssuedCert(cert)" class="size-5" />
+                <FileKey v-else class="size-5" />
               </span>
-              <span v-if="scope.row.days_until_expiry !== null" class="expiry-days" :class="{ 'expiring-soon': scope.row.days_until_expiry <= 30 && scope.row.days_until_expiry > 0, 'expired': scope.row.days_until_expiry <= 0 }">
-                {{ scope.row.days_until_expiry > 0 ? scope.row.days_until_expiry + '天' : '已过期' }}
-              </span>
+              <div class="min-w-0">
+                <h4 class="mb-1 break-all font-semibold">{{ cert.domain }}</h4>
+                <ui-tag :type="certStatusType(cert.status)">{{ certStatusLabel(cert.status) }}</ui-tag>
+              </div>
             </div>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="自动续期" width="100" align="center">
-          <template #default="scope">
-            <ui-switch
-              v-model="scope.row.auto_renew"
-              @change="handleToggleAutoRenew(scope.row)"
-              :loading="scope.row._toggling"
-              :disabled="!isIssuedCert(scope.row) || !scope.row.certbot_cert_name || !['http', 'aliyun_dns'].includes(scope.row.issue_method)"
-              size="small"
-            />
-          </template>
-        </ui-table-column>
-        <ui-table-column label="操作" width="280" align="center">
-          <template #default="scope">
-            <div class="action-buttons">
-              <ui-tooltip content="下载证书包（ZIP）" placement="top">
-                <ui-button
-                  circle
-                  size="small"
-                  type="info"
-                  class="action-icon-btn"
-                  :loading="scope.row._downloading"
-                  :disabled="!isIssuedCert(scope.row)"
-                  @click="handleDownload(scope.row)"
-                >
-                  <ui-icon><Download /></ui-icon>
-                </ui-button>
-              </ui-tooltip>
-              <ui-tooltip content="重新上传" placement="top">
-                <ui-button
-                  circle
-                  size="small"
-                  type="primary"
-                  class="action-icon-btn"
-                  :disabled="!isIssuedCert(scope.row)"
-                  @click="handleReupload(scope.row)"
-                >
-                  <ui-icon><UploadFilled /></ui-icon>
-                </ui-button>
-              </ui-tooltip>
-              <ui-tooltip v-if="scope.row.issue_method !== 'upload' || authStore.isAdmin" :content="scope.row.issue_method === 'upload' ? '使用阿里云 DNS 重新签发并启用自动续期' : '续期'" placement="top">
-                <ui-button
-                  circle
-                  size="small"
-                  type="warning"
-                  class="action-icon-btn"
-                  :disabled="!isIssuedCert(scope.row)"
-                  @click="handleRenew(scope.row)"
-                >
-                  <ui-icon><RefreshRight /></ui-icon>
-                </ui-button>
-              </ui-tooltip>
-              <ui-tooltip content="验证证书" placement="top">
-                <ui-button
-                  circle
-                  size="small"
-                  type="success"
-                  class="action-icon-btn"
-                  :loading="scope.row._verifying"
-                  :disabled="!isIssuedCert(scope.row)"
-                  @click="handleVerifyCert(scope.row)"
-                >
-                  <ui-icon><CircleCheck /></ui-icon>
-                </ui-button>
-              </ui-tooltip>
-              <ui-tooltip content="删除" placement="top">
-                <ui-button
-                  circle
-                  size="small"
-                  type="danger"
-                  class="action-icon-btn"
-                  @click="handleDelete(scope.row)"
-                >
-                  <ui-icon><Delete /></ui-icon>
-                </ui-button>
-              </ui-tooltip>
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 text-xs text-muted-foreground">
+                到期时间
+                <span v-if="cert.days_until_expiry != null" :class="cert.days_until_expiry <= 0 ? 'text-rose-400' : cert.days_until_expiry <= 30 ? 'text-amber-400' : ''">
+                  {{ cert.days_until_expiry > 0 ? '剩 ' + cert.days_until_expiry + ' 天' : '已过期' }}
+                </span>
+              </div>
+              <time>{{ formatDateTime(cert.valid_to) }}</time>
             </div>
-          </template>
-        </ui-table-column>
-      </ui-table>
-    </ui-card>
+            <div class="flex items-center gap-2 text-xs text-muted-foreground">
+              自动续期
+              <ui-switch v-model="cert.auto_renew" :aria-label="cert.domain + ' 自动续期'"
+                :disabled="cert._toggling || !isIssuedCert(cert) || !cert.certbot_cert_name || !['http', 'aliyun_dns'].includes(cert.issue_method)"
+                @change="handleToggleAutoRenew(cert)" />
+            </div>
+            <div class="flex items-center gap-1 sm:justify-end">
+              <Button variant="ghost" size="icon-sm" aria-label="下载证书包" title="下载证书包（ZIP）"
+                :disabled="cert._downloading || !isIssuedCert(cert)" @click="handleDownload(cert)">
+                <LoaderCircle v-if="cert._downloading" class="animate-spin" /><Download v-else />
+              </Button>
+              <Button variant="ghost" size="icon-sm" aria-label="重新上传" title="重新上传"
+                :disabled="!isIssuedCert(cert)" @click="handleReupload(cert)"><UploadFilled /></Button>
+              <Button v-if="cert.issue_method !== 'upload' || authStore.isAdmin" variant="ghost" size="icon-sm"
+                :title="renewLabel(cert)" :aria-label="renewLabel(cert)" :disabled="!isIssuedCert(cert)" @click="handleRenew(cert)">
+                <RefreshRight />
+              </Button>
+              <Button variant="ghost" size="icon-sm" aria-label="验证证书" title="验证证书"
+                :disabled="cert._verifying || !isIssuedCert(cert)" @click="handleVerifyCert(cert)">
+                <LoaderCircle v-if="cert._verifying" class="animate-spin" /><CircleCheck v-else />
+              </Button>
+              <Button variant="ghost" size="icon-sm" class="text-rose-400 hover:bg-rose-400/10 hover:text-rose-300"
+                aria-label="删除证书" title="删除证书" @click="handleDelete(cert)"><Delete /></Button>
+            </div>
+          </div>
+          <details :open="!isIssuedCert(cert)" class="group mt-3">
+            <summary class="flex w-fit list-none items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+              <ChevronRight class="size-3.5 group-open:rotate-90" />
+              {{ isIssuedCert(cert) ? '证书与私钥路径' : 'DNS 验证进度' }}
+            </summary>
+            <dl class="mt-3 space-y-1 rounded-lg bg-background/70 px-4 py-3 text-xs">
+              <div v-for="field in certificateFields(cert)" :key="field.label" class="flex items-center gap-2">
+                <dt class="w-12 shrink-0 text-muted-foreground">{{ field.label }}</dt>
+                <dd class="flex-1 break-all font-mono text-secondary-foreground">{{ field.value || '—' }}</dd>
+                <Button v-if="field.value" variant="ghost" size="icon-sm" :aria-label="'复制' + field.label"
+                  :title="'复制' + field.label" @click="handleCopy(field.value)"><CopyDocument /></Button>
+              </div>
+            </dl>
+          </details>
+        </article>
+        <p v-if="!filteredCertificates.length" class="py-14 text-center text-muted-foreground">
+          {{ keyword ? '没有匹配的域名' : '暂无证书' }}
+        </p>
+      </div>
+    </section>
 
     <!-- 申请证书对话框 -->
     <ui-dialog
@@ -308,7 +166,6 @@
       width="620px"
       top="6vh"
       :close-on-click-modal="false"
-      class="cert-request-dialog"
       @closed="resetRequestWizard"
     >
       <ui-steps
@@ -344,19 +201,23 @@
           <template #header>
             <span class="dns-guide-title">第 2 步：按下表填写记录</span>
           </template>
-          <ui-descriptions :column="1" border size="small" class="dns-rec-desc">
-            <ui-descriptions-item label="记录类型">TXT</ui-descriptions-item>
-            <ui-descriptions-item label="主机记录 / Name">
+          <dl class="grid gap-2 rounded-lg border p-4 text-sm">
+            <dt class="font-medium text-muted-foreground">记录类型</dt>
+            <dd class="break-all">TXT</dd>
+            <dt class="font-medium text-muted-foreground">主机记录 / Name</dt>
+            <dd class="break-all">
               <span class="mono-text">{{ dnsHostRecord || dnsRecordName || '-' }}</span>
               <ui-button size="small" text type="primary" :disabled="!dnsHostRecord && !dnsRecordName" @click="handleCopy(dnsHostRecord || dnsRecordName)">复制</ui-button>
               <div class="form-tip">如果平台要求填写完整主机名，也可填：{{ dnsRecordName || '-' }}</div>
-            </ui-descriptions-item>
-            <ui-descriptions-item label="记录值 / Value">
+            </dd>
+            <dt class="font-medium text-muted-foreground">记录值 / Value</dt>
+            <dd class="break-all">
               <span class="mono-text dns-value">{{ dnsRecordValue || '-' }}</span>
               <ui-button size="small" text type="primary" :disabled="!dnsRecordValue" @click="handleCopy(dnsRecordValue)">复制</ui-button>
-            </ui-descriptions-item>
-            <ui-descriptions-item label="TTL">默认即可（建议 600 秒或 Auto）</ui-descriptions-item>
-          </ui-descriptions>
+            </dd>
+            <dt class="font-medium text-muted-foreground">TTL</dt>
+            <dd class="break-all">默认即可（建议 600 秒或 Auto）</dd>
+          </dl>
           <ui-alert type="info" :closable="false" class="dns-field-tip" show-icon>
             <template #title>
               不同平台字段名可能叫：主机记录/记录名/Name、记录值/Value/内容，含义相同。
@@ -399,7 +260,7 @@
         :rules="requestRules"
         ref="requestFormRef"
         label-width="100px"
-        class="compact-form"
+
       >
         <ui-form-item label="域名" prop="domain">
           <ui-input
@@ -467,7 +328,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="requestDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
           <ui-button
             v-if="requestForm.validation_method === 'dns' && dnsWizardStep === 1"
@@ -483,7 +344,7 @@
             @click="handleDnsWizardNext"
           >
             <ui-icon><Check /></ui-icon>
-            <span class="btn-label">下一步：获取 DNS 要求</span>
+            下一步：获取 DNS 要求
           </ui-button>
           <ui-button
             v-if="requestForm.validation_method === 'dns' && dnsWizardStep === 1"
@@ -501,7 +362,7 @@
             @click="handleDnsCompleteIssue"
           >
             <ui-icon><Check /></ui-icon>
-            <span class="btn-label">完成申请（签发证书）</span>
+            完成申请（签发证书）
           </ui-button>
           <ui-button
             v-if="requestForm.validation_method === 'http' || requestForm.validation_method === 'aliyun_dns'"
@@ -511,7 +372,7 @@
             @click="handleRequestSubmitHttp"
           >
             <ui-icon><Check /></ui-icon>
-            <span class="btn-label">{{ requestForm.replace_existing ? '重新签发并接管' : '申请证书' }}</span>
+            {{ requestForm.replace_existing ? '重新签发并接管' : '申请证书' }}
           </ui-button>
         </span>
       </template>
@@ -527,10 +388,10 @@
       :close-on-click-modal="false"
       class="cert-upload-dialog"
     >
-      <ui-form :model="uploadForm" :rules="uploadRules" ref="uploadFormRef" label-width="90px" class="compact-form">
+      <ui-form :model="uploadForm" :rules="uploadRules" ref="uploadFormRef" label-width="90px">
         <ui-form-item label="域名" prop="domain">
           <ui-input
-            v-model="uploadForm.domain" 
+            v-model="uploadForm.domain"
             :placeholder="uploadForm.certId ? '重新上传将替换现有证书' : '例如：example.com'"
             :disabled="!!uploadForm.certId"
           />
@@ -538,7 +399,7 @@
             将替换域名 {{ uploadForm.domain }} 的现有证书和私钥
           </div>
         </ui-form-item>
-        
+
         <ui-form-item label="上传方式">
           <ui-radio-group v-model="uploadForm.mode" size="small">
             <ui-radio-button label="files">文件上传</ui-radio-button>
@@ -625,7 +486,7 @@
         <span class="dialog-footer">
           <ui-button type="info" @click="uploadDialogVisible = false">
             <ui-icon><CloseBold /></ui-icon>
-            <span class="btn-label">取消</span>
+            取消
           </ui-button>
             <ui-button
               type="primary"
@@ -634,7 +495,7 @@
               @click="handleUploadSubmit"
             >
               <ui-icon><Check /></ui-icon>
-              <span class="btn-label">{{ uploadForm.certId ? '更新' : '上传' }}</span>
+              {{ uploadForm.certId ? '更新' : '上传' }}
             </ui-button>
         </span>
       </template>
@@ -646,7 +507,7 @@
       title="手动复制"
       width="600px"
     >
-      <div style="margin-bottom: 12px; color: var(--ui-text-color-regular);">
+      <div style="margin-bottom: 12px; color: var(--secondary-foreground);">
         复制失败，请手动选择并复制以下内容：
       </div>
       <ui-input
@@ -660,7 +521,7 @@
         <span class="dialog-footer">
           <ui-button type="primary" @click="copyTextDialogVisible = false">
             <ui-icon><Check /></ui-icon>
-            <span class="btn-label">已复制</span>
+            已复制
           </ui-button>
         </span>
       </template>
@@ -740,7 +601,7 @@
           :rules="migrateUploadRules"
           ref="migrateFormRef"
           label-width="90px"
-          class="compact-form"
+
         >
           <ui-form-item label="域名" prop="domain">
             <ui-input
@@ -875,6 +736,11 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed, watch, onBeforeUnmount } from 'vue'
+import { BookOpen, ChevronRight, FileKey, LoaderCircle, Search, ShieldCheck } from 'lucide-vue-next'
+import PageHeading from '@/components/app/PageHeading.vue'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Input } from '@/components/ui/input'
 import { certificatesApi } from '../api/certificates'
 import { ElMessage, ElMessageBox } from '@/lib/feedback'
 import { DocumentAdd, UploadFilled, RefreshRight, Delete, FolderOpened, CloseBold, Check, CopyDocument, CircleCheck, Download, Operation, Promotion } from '@/components/icons'
@@ -883,8 +749,28 @@ import { useAuthStore } from '@/store/auth'
 
 const authStore = useAuthStore()
 const certificateList = ref([])
-/** 默认折叠，避免占满首屏；需要时客户自行展开 */
-const migrationGuideOpen = ref([])
+const keyword = ref('')
+const filteredCertificates = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  return query ? certificateList.value.filter(cert => cert.domain?.toLowerCase().includes(query)) : certificateList.value
+})
+
+const renewLabel = cert => cert.issue_method === 'upload'
+  ? '使用阿里云 DNS 重新签发并启用自动续期'
+  : '续期'
+
+function certificateFields(cert) {
+  if (isIssuedCert(cert)) return [
+    { label: '证书', value: cert.cert_path },
+    { label: '私钥', value: cert.key_path },
+    { label: 'PEM', value: cert.pem_path },
+  ]
+  return [
+    { label: 'DNS', value: cert.dns_record_name },
+    { label: 'TXT', value: cert.dns_record_value },
+    { label: '进度', value: cert.issue_error || cert.issue_output },
+  ]
+}
 const testingAutoRenewEnv = ref(false)
 const clearingCertbotSessions = ref(false)
 const uploadDialogVisible = ref(false)
@@ -1327,7 +1213,7 @@ const showCertFailureDialog = (payload) => {
     : ''
   ElMessageBox.alert(
     `<div style="text-align:left"><p style="font-weight:600;margin-bottom:8px">${escapeHtml(msg)}</p>${
-      code ? `<p style="font-size:12px;color:#909399">错误代码: ${escapeHtml(code)}</p>` : ''
+      code ? `<p style="font-size:12px;color:var(--muted-foreground)">错误代码: ${escapeHtml(code)}</p>` : ''
     }${sugHtml}${outHtml}</div>`,
     '证书操作失败',
     { dangerouslyUseHTMLString: true, type: 'error', customClass: 'cert-fail-msgbox' }
@@ -1733,9 +1619,9 @@ const isUploadDisabled = computed(() => {
 
 const uploadRules = {
   domain: [
-    { 
-      required: true, 
-      message: '请输入域名或上传压缩包自动识别', 
+    {
+      required: true,
+      message: '请输入域名或上传压缩包自动识别',
       trigger: 'blur',
       validator: (rule, value, callback) => {
         // 如果是压缩包模式，域名可以为空（后端会自动提取）
@@ -1777,7 +1663,7 @@ const handleTestAutoRenewEnv = async () => {
       ? `<p style="margin-top:12px;font-weight:600">建议</p><ul style="margin:4px 0;padding-left:18px;text-align:left">${res.suggestions.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
       : ''
     const code = res.error_code
-      ? `<p style="font-size:12px;color:#909399;margin-top:8px">错误代码: ${escapeHtml(res.error_code)}</p>`
+      ? `<p style="font-size:12px;color:var(--muted-foreground);margin-top:8px">错误代码: ${escapeHtml(res.error_code)}</p>`
       : ''
     const activeJobs = Array.isArray(res.active_dns_jobs) ? res.active_dns_jobs : []
     const jobsHtml = activeJobs.length
@@ -1798,7 +1684,7 @@ const handleTestAutoRenewEnv = async () => {
       ? `<details style="margin-top:12px;text-align:left"><summary style="cursor:pointer">certbot dry-run 输出</summary><pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;max-height:240px;overflow:auto;margin-top:8px">${escapeHtml(res.dry_run_output)}</pre></details>`
       : ''
     const hint =
-      '<p style="font-size:12px;color:#909399;margin-top:10px;line-height:1.5">说明：本应用在每天凌晨 3:00 通过同一 <code>certbot renew</code> 为已开启「自动续期」的证书续签并同步到 ssl 目录；本检测仅模拟续签，不修改磁盘证书。</p>'
+      '<p style="font-size:12px;color:var(--muted-foreground);margin-top:10px;line-height:1.5">说明：本应用在每天凌晨 3:00 通过同一 <code>certbot renew</code> 为已开启「自动续期」的证书续签并同步到 ssl 目录；本检测仅模拟续签，不修改磁盘证书。</p>'
     ElMessageBox.alert(
       `<div style="text-align:left;max-width:520px">
         <p style="font-weight:600;margin-bottom:8px">${escapeHtml(res.summary || (res.environment_ready ? '检测完成' : '检测未通过'))}</p>
@@ -1823,7 +1709,7 @@ const handleClearCertbotSessions = async () => {
   try {
     await ElMessageBox.confirm(
       '确定要清理所有挂起的 DNS 验证会话吗？正在等待 TXT 生效的申请会被标记为失败，需要重新申请。',
-      '清理卡住任务',
+      '清理挂起任务',
       { type: 'warning' }
     )
   } catch {
@@ -1925,7 +1811,7 @@ const handleKeyFileRemove = () => {
 
 const handleArchiveFileChange = async (file) => {
   uploadForm.value.archiveFile = file.raw
-  
+
   // 自动解析压缩包中的域名
   if (file.raw) {
     try {
@@ -1956,7 +1842,7 @@ const checkFileNameMatch = (fileName, domain) => {
     const nameWithoutExt = String(fileName).replace(/\.(crt|pem|cer|key)$/i, '').toLowerCase()
     const domainLower = String(domain).toLowerCase()
     // 检查文件名中是否包含域名
-    return nameWithoutExt.includes(domainLower.replace(/\./g, '')) || 
+    return nameWithoutExt.includes(domainLower.replace(/\./g, '')) ||
            nameWithoutExt.includes(domainLower)
   } catch (error) {
     console.warn('检查文件名匹配时出错:', error)
@@ -1966,7 +1852,7 @@ const checkFileNameMatch = (fileName, domain) => {
 
 const handleUploadSubmit = async () => {
   if (!uploadFormRef.value) return
-  
+
   try {
     await uploadFormRef.value.validate()
   } catch (error) {
@@ -2081,7 +1967,7 @@ const handleDelete = async (cert) => {
 
 const handleCopy = async (text) => {
   if (!text) return
-  
+
   // 方法1: 尝试使用现代 Clipboard API
   if (navigator.clipboard && navigator.clipboard.writeText) {
   try {
@@ -2092,7 +1978,7 @@ const handleCopy = async (text) => {
       console.warn('Clipboard API 失败，尝试备用方法:', error)
     }
   }
-  
+
   // 方法2: 使用传统的 execCommand 方法（备用）
   try {
     const textArea = document.createElement('textarea')
@@ -2103,10 +1989,10 @@ const handleCopy = async (text) => {
     document.body.appendChild(textArea)
     textArea.focus()
     textArea.select()
-    
+
     const successful = document.execCommand('copy')
     document.body.removeChild(textArea)
-    
+
     if (successful) {
       ElMessage.success('已复制到剪贴板')
       return
@@ -2114,7 +2000,7 @@ const handleCopy = async (text) => {
   } catch (error) {
     console.warn('execCommand 方法失败:', error)
   }
-  
+
   // 方法3: 如果都失败了，显示对话框让用户手动复制
   copyTextContent.value = text
   copyTextDialogVisible.value = true
@@ -2149,12 +2035,12 @@ onMounted(() => {
   margin: 0 0 12px;
   font-size: 13px;
   line-height: 1.65;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
 }
 
 .migrate-panel-text.muted {
   margin-top: 12px;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 
@@ -2162,7 +2048,7 @@ onMounted(() => {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--ui-fill-color-light);
+  background: var(--muted);
 }
 
 .migrate-panel-list {
@@ -2170,7 +2056,7 @@ onMounted(() => {
   padding-left: 20px;
   font-size: 13px;
   line-height: 1.7;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
 }
 
 .migrate-inline-alert {
@@ -2181,15 +2067,15 @@ onMounted(() => {
   margin-top: 20px;
   padding: 14px 16px;
   border-radius: 8px;
-  border: 1px solid var(--ui-border-color-lighter);
-  background: var(--ui-fill-color-blank);
+  border: 1px solid var(--border);
+  background: var(--card);
 }
 
 .migrate-le-export-title {
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--ui-text-color-primary);
+  color: var(--foreground);
 }
 
 .migrate-le-export-desc {
@@ -2202,14 +2088,14 @@ onMounted(() => {
   margin: 0 0 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
 }
 
 .migrate-le-default-line code {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--ui-fill-color-light);
+  background: var(--muted);
 }
 
 .migrate-le-oneclick-btn {
@@ -2221,7 +2107,7 @@ onMounted(() => {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
 }
 
 .migrate-le-scanning {
@@ -2242,42 +2128,10 @@ onMounted(() => {
   width: 100%;
 }
 
-.cert-migration-collapse {
-  margin-bottom: 16px;
-  border: 1px solid var(--ui-border-color-lighter);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.cert-migration-collapse :deep(.ui-collapse-item__header) {
-  padding: 12px 16px;
-  font-weight: 500;
-  align-items: center;
-  gap: 8px;
-}
-
-.cert-migration-collapse :deep(.ui-collapse-item__wrap) {
-  border-top: 1px solid var(--ui-border-color-lighter);
-}
-
-.cert-migration-collapse :deep(.ui-collapse-item__content) {
-  padding-bottom: 16px;
-}
-
-.migration-guide-title {
-  font-size: 14px;
-  color: var(--ui-text-color-primary);
-}
-
-.migration-guide-tag {
-  margin-left: 8px;
-  font-weight: normal;
-}
-
 .migration-guide-body {
   font-size: 13px;
   line-height: 1.65;
-  color: var(--ui-text-color-regular);
+  color: var(--secondary-foreground);
   padding: 0 4px;
 }
 
@@ -2298,7 +2152,7 @@ onMounted(() => {
   font-size: 12px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: var(--ui-fill-color-light);
+  background: var(--muted);
 }
 
 .migration-guide-alert {
@@ -2318,97 +2172,23 @@ onMounted(() => {
 .migration-guide-foot {
   margin: 0;
   font-size: 12px;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
 }
 
 .migration-guide-foot code {
   font-size: 11px;
 }
 
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin-right: 12px;
-}
-
-.card-subtitle {
-  font-size: 12px;
-  color: #909399;
-  font-weight: normal;
-}
-
 .file-name {
   margin-top: 8px;
-  color: #606266;
+  color: var(--secondary-foreground);
   font-size: 12px;
-}
-
-.ui-upload__tip {
-  color: #909399;
-  font-size: 12px;
-  margin-top: 8px;
-}
-
-.paths-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.path-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.path-label {
-  font-size: 12px;
-  color: #909399;
-  font-weight: 500;
-  min-width: 40px;
-  flex-shrink: 0;
-}
-
-.path-text {
-  flex: 1;
-  font-size: 12px;
-  color: #606266;
-  word-break: break-all;
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace;
-  line-height: 1.6;
-}
-
-.domain-cell {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.domain-cell :deep(.ui-tag) {
-  font-weight: 500;
-  font-size: 13px;
-}
-
-.compact-form :deep(.ui-form-item) {
-  margin-bottom: 14px;
-}
-
-.compact-form :deep(.ui-form-item__label) {
-  font-size: 13px;
-  padding-bottom: 4px;
 }
 
 .form-tip {
   margin-top: 4px;
   font-size: 12px;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
   line-height: 1.4;
 }
 
@@ -2417,9 +2197,9 @@ onMounted(() => {
 .file-selected-compact {
   margin-top: 6px;
   padding: 6px 10px;
-  background-color: var(--ui-fill-color-lighter);
+  background-color: var(--secondary);
   border-radius: 4px;
-  border: 1px solid var(--ui-border-color-light);
+  border: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2429,7 +2209,7 @@ onMounted(() => {
 .file-name-text {
   flex: 1;
   font-size: 12px;
-  color: var(--ui-text-color-primary);
+  color: var(--foreground);
   word-break: break-all;
   font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', monospace;
   line-height: 1.4;
@@ -2438,72 +2218,22 @@ onMounted(() => {
 .file-warning-compact {
   margin-top: 4px;
   font-size: 11px;
-  color: var(--ui-color-warning);
+  color: var(--chart-3);
   line-height: 1.3;
 }
 
 .upload-tip-small {
   margin-top: 4px;
   font-size: 11px;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
   line-height: 1.3;
-}
-
-.action-buttons {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-}
-
-.action-icon-btn {
-  margin: 0;
-}
-
-.expiry-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.expiry-days {
-  font-size: 11px;
-  color: var(--ui-text-color-secondary);
-}
-
-.expiry-days.expiring-soon {
-  color: var(--ui-color-warning);
-}
-
-.expiry-days.expired {
-  color: var(--ui-color-danger);
-}
-
-.expiring-soon {
-  color: var(--ui-color-warning) !important;
-}
-
-.expired {
-  color: var(--ui-color-danger) !important;
 }
 
 .radio-desc {
   font-size: 11px;
-  color: var(--ui-text-color-secondary);
+  color: var(--muted-foreground);
   margin-top: 2px;
   line-height: 1.3;
-}
-
-.cert-request-dialog :deep(.ui-radio) {
-  height: auto;
-  margin-right: 0;
-  margin-bottom: 8px;
-  align-items: flex-start;
-}
-
-.cert-request-dialog :deep(.ui-radio__label) {
-  white-space: normal;
 }
 
 .cert-request-steps {
@@ -2521,7 +2251,7 @@ onMounted(() => {
 
 .dns-guide-card {
   margin-bottom: 12px;
-  border: 1px solid var(--ui-border-color-light);
+  border: 1px solid var(--border);
 }
 
 .dns-guide-title {
@@ -2534,10 +2264,6 @@ onMounted(() => {
   padding-left: 18px;
   line-height: 1.8;
   font-size: 13px;
-}
-
-.dns-rec-desc {
-  margin-top: 2px;
 }
 
 .dns-field-tip {

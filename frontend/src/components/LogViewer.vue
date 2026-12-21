@@ -2,40 +2,19 @@
   <div class="log-viewer-container" ref="containerRef">
     <div class="log-viewer-header">
       <div class="log-viewer-actions">
-        <ui-button size="small" @click="selectAll">
-          <ui-icon><Select /></ui-icon>
-          全选
-        </ui-button>
-        <ui-button size="small" @click="copySelected">
-          <ui-icon><CopyDocument /></ui-icon>
-          复制
-        </ui-button>
-        <ui-dropdown trigger="click" @command="handleDownload">
-          <ui-button size="small" type="primary">
-            <ui-icon><Download /></ui-icon>
-            下载
-          </ui-button>
-          <template #dropdown>
-            <ui-dropdown-menu>
-              <ui-dropdown-item command="all">
-                <ui-icon><Document /></ui-icon>
-                下载全部日志
-              </ui-dropdown-item>
-              <ui-dropdown-item command="selected" :disabled="selectedLinesCount === 0">
-                <ui-icon><Select /></ui-icon>
-                下载选中日志
-              </ui-dropdown-item>
-            </ui-dropdown-menu>
-          </template>
-        </ui-dropdown>
-        <ui-button size="small" @click="scrollToTop">
-          <ui-icon><ArrowUp /></ui-icon>
-          顶部
-        </ui-button>
-        <ui-button size="small" @click="scrollToBottom">
-          <ui-icon><ArrowDown /></ui-icon>
-          底部
-        </ui-button>
+        <Button size="sm" variant="outline" @click="selectAll"><Select />全选</Button>
+        <Button size="sm" variant="outline" @click="copySelected"><CopyDocument />复制</Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button size="sm"><Download />下载</Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem @select="handleDownload('all')"><Document />下载全部日志</DropdownMenuItem>
+            <DropdownMenuItem :disabled="!selectedLinesCount" @select="handleDownload('selected')"><Select />下载选中日志</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button size="sm" variant="outline" @click="scrollToTop"><ArrowUp />顶部</Button>
+        <Button size="sm" variant="outline" @click="scrollToBottom"><ArrowDown />底部</Button>
       </div>
       <div class="log-viewer-info">
         <span v-if="totalLines > 0">共 {{ totalLines }} 行</span>
@@ -70,6 +49,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import { Select, CopyDocument, ArrowUp, ArrowDown, Download, Document } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ElMessage } from '@/lib/feedback'
 
 const props = defineProps({
@@ -359,8 +340,8 @@ defineExpose({
   min-width: 0;
   min-height: 0;
   height: 100%;
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
+  background: var(--muted);
+  border: 1px solid var(--border);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -371,8 +352,8 @@ defineExpose({
   align-items: center;
   gap: 12px;
   padding: 8px 15px;
-  background-color: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
+  background-color: var(--sidebar);
+  border-bottom: 1px solid var(--border);
 }
 
 .log-viewer-actions {
@@ -385,20 +366,16 @@ defineExpose({
   scrollbar-width: thin;
 }
 
-.log-viewer-actions :deep(.ui-button) {
-  flex: 0 0 auto;
-}
-
 .log-viewer-info {
   display: flex;
   flex: 0 0 auto;
   gap: 15px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--muted-foreground);
 }
 
 .selected-info {
-  color: var(--nginx-green);
+  color: var(--primary);
   font-weight: 500;
 }
 
@@ -408,8 +385,8 @@ defineExpose({
   flex: 1;
   overflow-y: auto;
   overflow-x: auto;
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--background);
+  color: var(--secondary-foreground);
   font-family: 'Courier New', 'Consolas', 'Monaco', monospace;
   font-size: 13px;
   line-height: 1.6;
@@ -430,12 +407,12 @@ defineExpose({
 }
 
 .log-line:hover {
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: var(--muted);
 }
 
 .log-line.selected {
-  background-color: rgba(0, 150, 57, 0.2);
-  border-left-color: var(--nginx-green);
+  background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-left-color: var(--primary);
 }
 
 .line-number {
@@ -443,14 +420,14 @@ defineExpose({
   width: 60px;
   padding: 2px 10px;
   text-align: right;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   user-select: none;
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  border-right: 1px solid var(--border);
   background-color: rgba(0, 0, 0, 0.2);
 }
 
 .log-line.selected .line-number {
-  color: var(--nginx-green);
+  color: var(--primary);
   font-weight: bold;
 }
 
@@ -462,45 +439,15 @@ defineExpose({
 }
 
 .log-line.selected .line-content {
-  color: #f1f5f9;
+  color: var(--foreground);
 }
 
 .line-content :deep(mark) {
-  background-color: var(--nginx-green);
-  color: var(--text-white);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
   padding: 2px 4px;
   border-radius: 2px;
   font-weight: bold;
-}
-
-/* 滚动条样式 */
-.log-viewer-content::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
-}
-
-.log-viewer-content::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.3);
-}
-
-.log-viewer-content::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 6px;
-}
-
-.log-viewer-content::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
-}
-
-/* 空状态 */
-.log-viewer-content:empty::before {
-  content: '暂无日志';
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--text-muted);
-  font-size: 14px;
 }
 
 @media (max-width: 640px) {
