@@ -82,31 +82,31 @@ AccessKey Secret 只保存在服务器数据目录，页面不会回显。建议
 
 ## 界面预览
 
-引擎管理和配置管理截图来自 1.2.1 正式镜像，其余截图使用演示数据，实际版本以当前部署为准。
+引擎管理和配置管理截图来自 1.2.1 正式镜像，其余截图使用演示数据。点击截图可查看仓库原图，也可以直接浏览 [docs 目录](docs/)。
 
 ### 引擎管理
 
-![Nginx 与 Tengine 并行管理和切换](docs/engines.png)
+[![Nginx 与 Tengine 并行管理和切换](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/engines.png)](docs/engines.png)
 
 ### 仪表盘
 
-![查看 Nginx 运行状态、请求统计和主机资源](docs/dashboard.jpg)
+[![查看 Nginx 运行状态、请求统计和主机资源](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/dashboard.jpg)](docs/dashboard.jpg)
 
 ### 配置管理
 
-![编辑站点配置，保存后测试并重载](docs/config.jpg)
+[![编辑站点配置，保存后测试并重载](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/config.jpg)](docs/config.jpg)
 
 ### 证书管理
 
-![查看证书到期时间和自动续签状态](docs/certificates.jpg)
+[![查看证书到期时间和自动续签状态](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/certificates.jpg)](docs/certificates.jpg)
 
 ### 首次设置向导
 
-![首次部署时的 Nginx 设置向导](docs/nginx-setup.jpg)
+[![首次部署时的 Nginx 设置向导](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/nginx-setup.jpg)](docs/nginx-setup.jpg)
 
 ### 阿里云 DNS 解析
 
-![阿里云 DNS 解析管理演示](docs/aliyun-dns-records.jpg)
+[![阿里云 DNS 解析管理演示](https://gitee.com/numen06/nginx-webui/releases/download/v1.2.1/aliyun-dns-records.jpg)](docs/aliyun-dns-records.jpg)
 
 ## 备份和升级
 
