@@ -2,11 +2,11 @@
 
 通过浏览器管理 Nginx 和 Tengine。可以编辑站点配置、测试并重载服务，管理 HTTPS 证书、阿里云 DNS 解析和静态文件，也可以查看访问日志与流量统计。
 
-**当前正式版 [1.2.2](release-notes/1.2.2.md)** · [快速部署](#快速部署) · [界面预览](#界面预览) · [备份和升级](#备份和升级) · [历史版本](release-notes/)
+**当前正式版 [1.2.2](release-notes/1.2.2.md)** · [快速部署](#快速部署) · [用 APP2docker 打包](#用-app2docker-打包) · [界面预览](#界面预览) · [备份和升级](#备份和升级) · [历史版本](release-notes/)
 
 ## 快速部署
 
-官方镜像支持 Linux amd64 和 arm64。全新安装默认启动 **Nginx 1.31.10**，可在引擎管理中切换到 **Tengine 3.2.0-rc6**。两套引擎已预编译，镜像内也包含对应源码。拉取镜像后，首次启动和切换无需联网或重新编译。
+日常部署直接使用官方镜像，无需自行编译。镜像支持 Linux amd64 和 arm64。全新安装默认启动 **Nginx 1.31.10**，可在引擎管理中切换到 **Tengine 3.2.0-rc6**。两套引擎已预编译，镜像内也包含对应源码。拉取镜像后，首次启动和切换无需联网或重新编译。
 
 已有部署沿用上次运行的引擎和站点配置。特别是从 1.2.0 升级时，正在运行的 Tengine 会继续运行。如需改用 Nginx，请在升级后手动切换。
 
@@ -40,10 +40,6 @@ docker run -d \
 docker compose pull nginx-webui
 docker compose up -d --no-build nginx-webui
 ```
-
-### 离线安装
-
-无法访问镜像仓库时，可在 [Gitee 发行版](https://gitee.com/numen06/nginx-webui/releases/tag/v1.2.2) 下载适合服务器架构的两个分卷和 `SHA256SUMS.txt`。按照 [离线导入说明](release-notes/1.2.2.md#离线导入) 合并、校验并导入镜像，再运行上面的部署命令。
 
 ## 国产化引擎支持
 
@@ -116,28 +112,25 @@ AccessKey Secret 只保存在服务器数据目录，页面不会回显。建议
 
 如果刚启动时打不开页面，运行 `docker logs --tail 100 nginx-webui` 查看进度。使用 Compose 部署时，运行 `docker compose logs --tail 100 nginx-webui`。
 
-## 用当前源码构建镜像
+## 用 APP2docker 打包
 
-全新安装默认使用 **Nginx 1.31.10**。可选的 **Tengine 3.2.0-rc6** 和 Nginx 均已在镜像构建阶段编译完成。两套引擎的可执行文件和源码包都在镜像中，首次启动和引擎切换均可离线完成。
+修改源码后，推荐用 [APP2docker](https://gitee.com/numen06/app2docker) 构建自己的镜像。默认构建会拉取 Dockerfile 指定的基础镜像，并从国内软件源安装依赖。资源包是可选的加速方式，留空即可正常构建。
+
+1. 在 APP2docker 中选择项目源码和要构建的分支或标签。构建当前正式版时选择 `v1.2.2`。
+2. 使用仓库根目录作为构建上下文，选择项目自带的 `Dockerfile`，保留默认构建参数。
+3. 填写自己的镜像仓库地址和版本标签，启用镜像推送并启动构建。推送完成后，将上方部署命令中的镜像地址替换为自己的地址。
+
+### 本地构建
+
+在仓库根目录执行以下命令即可使用同一份 Dockerfile 打包。
 
 ```bash
 docker build -t nginx-webui:local .
 ```
 
-如果还需要在断网环境下自定义编译参数或编译其他版本，可改用 `docker build --target full -t nginx-webui:local .`。默认镜像只在管理员主动请求源码编译时联网安装编译工具。安装的工具保留在当前容器可写层，重建容器后需重新安装。
+默认使用 npmmirror 和阿里云镜像源。需要使用其他软件源时，可通过构建参数 `NPM_REGISTRY`、`PIP_INDEX_URL` 和 `ALINUX_REPO_BASE_URL` 分别指定 npm、Python 和系统软件源。
 
-### 国内源和 APP2docker 资源包
-
-前端默认用 npmmirror，Python 和 Alibaba Cloud Linux 默认用阿里云镜像。可用 Docker 构建参数 `NPM_REGISTRY`、`PIP_INDEX_URL`、`ALINUX_REPO_BASE_URL` 覆盖。首次构建仍需访问基础镜像仓库、npm 和 PyPI 镜像。
-
-在 APP2docker 的 amd64 构建中，可选用以下两个资源包。勾选解压，将两个包的目标目录都设为 `build-resources/`。本地构建也可以直接将它们解压到同一目录。
-
-| 资源包 | 解压后的相对目录 |
-| --- | --- |
-| `nginx-webui-alinux3-amd64-runtime-7efbf37118.zip` | `alinux3-amd64/runtime/` |
-| `nginx-webui-alinux3-amd64-toolchain-cd593a363a.zip` | `alinux3-amd64/toolchain/` |
-
-每个目录包含 RPM 文件和 `SHA256SUMS`。构建时校验文件摘要和 RPM 签名，关闭在线软件源安装这两组依赖。资源包不会写入最终镜像。未提供对应架构的资源目录时，构建会自动使用在线源。若只提供部分文件或校验失败，构建会停止。基础镜像或系统依赖变化后，请更新两组资源包，或移走对应架构目录后联网构建。
+内置 Nginx 和 Tengine 在构建时已编译完成。若需要在断网环境下自定义编译参数或编译其他版本，可运行 `docker build --target full -t nginx-webui:local .`，将编译工具链一并打入镜像。
 
 ## 离线回归测试
 
